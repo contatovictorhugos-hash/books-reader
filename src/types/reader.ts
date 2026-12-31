@@ -1,0 +1,92 @@
+export interface TocItem {
+  id: string;
+  label: string;
+  href: string;
+  chapterIndex: number;
+  level: number;
+}
+
+export interface BookRecord {
+  id: string;
+  title: string;
+  author: string;
+  language: string;
+  description: string | null;
+  cover_path: string | null;
+  cover_url: string | null;
+  epub_path: string;
+  file_size_bytes: number;
+  toc: TocItem[];
+  chapter_count: number;
+  current_chapter_index: number;
+  scroll_progress: number;
+  overall_progress: number;
+  last_read_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MasteryStatus = 'learning' | 'reviewing' | 'mastered';
+
+export interface VocabEntry {
+  id: string;
+  book_id: string | null;
+  book_title: string;
+  chapter_title: string;
+  chapter_index: number;
+  term: string;
+  normalized_term: string;
+  is_phrase: boolean;
+  translation_pt: string;
+  definition_en: string | null;
+  phonetic: string | null;
+  part_of_speech: string | null;
+  context_sentence: string;
+  notes: string;
+  mastery: MasteryStatus;
+  created_at: string;
+}
+
+export interface TranslationResult {
+  term: string;
+  normalizedTerm: string;
+  isPhrase: boolean;
+  translationPt: string;
+  definitionEn: string | null;
+  phonetic: string | null;
+  partOfSpeech: string | null;
+  examples: string[];
+  provider?: string;
+  cached: boolean;
+}
+
+export type ReaderTheme = 'light' | 'sepia' | 'dark';
+export type ReaderFontFamily = 'serif' | 'georgia' | 'sans';
+
+export interface ReaderPreferences {
+  id: string;
+  theme: ReaderTheme;
+  font_size: number;
+  line_height: number;
+  column_width: number;
+  font_family: ReaderFontFamily;
+  updated_at?: string;
+}
+
+export interface ParsedEpub {
+  title: string;
+  author: string;
+  language: string;
+  description: string | null;
+  coverBlob: Blob | null;
+  coverMimeType: string | null;
+  toc: TocItem[];
+  chapterCount: number;
+}
+
+export interface LoadedChapter {
+  index: number;
+  title: string;
+  html: string;
+  href: string;
+}

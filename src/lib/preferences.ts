@@ -1,0 +1,89 @@
+import type { ReaderPreferences } from '@/types/reader';
+import { getSupabaseClient } from '@/lib/supabase';
+
+const STORAGE_KEY = 'folio-reader-prefs-v1';
+
+export const DEFAULT_PREFERENCES: ReaderPreferences = {
+  id: 'default',
+  theme: 'sepia',
+  font_size: 19,
+  line_height: 1.75,
+  column_width: 680,
+  font_family: 'serif',
+};
+
+export function loadLocalPreferences(): ReaderPreferences {
+  if (typeof window === 'undefined') return DEFAULT_PREFERENCES;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<ReaderPreferences>;
+    return {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+export function saveLocalPreferences(prefs: ReaderPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function applyThemeAttribute(theme: ReaderPreferences['theme']): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-theme', theme);
+}
+
+export async function fetchRemotePreferences(): Promise<ReaderPreferences> {
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('reader_preferences')
+      .select('*')
+      .eq('id', 'default')
+      .maybeSingle();
+
+    if (error || !data) return loadLocalPreferences();
+    const prefs: ReaderPreferences = {
+      id: data.id,
+      theme: data.theme,
+      font_size: data.font_size,
+      line_height: data.line_height,
+      column_width: data.column_width,
+      font_family: data.font_family,
+      updated_at: data.updated_at,
+    };
+    saveLocalPreferences(prefs);
+    return prefs;
+  } catch {
+    return loadLocalPreferences();
+  }
+}
+
+export async function saveRemotePreferences(prefs: ReaderPreferences): Promise<void> {
+  saveLocalPreferences(prefs);
+  try {
+    const supabase = getSupabaseClient();
+    await supabase.from('reader_preferences').upsert(
+      {
+        id: 'default',
+        theme: prefs.theme,
+        font_size: prefs.font_size,
+        line_height: prefs.line_height,
+        column_width: prefs.column_width,
+        font_family: prefs.font_family,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  } catch {
+    // Silently keep local preference if network fails
+  }
+}

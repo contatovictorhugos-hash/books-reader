@@ -1,26 +1,185 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+[data-theme="light"] {
+  --bg: #FAF9F6;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3F0EA;
+  --ink: #1C1917;
+  --muted: #6B6560;
+  --border: #E7E3DC;
+  --accent: #B85D3B;
+  --accent-soft: #F7EAE4;
+  --highlight: rgba(184, 93, 59, 0.16);
+  --shadow-lg: 0 20px 45px -15px rgba(28, 25, 23, 0.16), 0 4px 12px -4px rgba(28, 25, 23, 0.06);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+[data-theme="sepia"] {
+  --bg: #F4ECD8;
+  --surface: #FAF3E3;
+  --surface-subtle: #ECE1C8;
+  --ink: #3B2F23;
+  --muted: #786552;
+  --border: #E2D5B9;
+  --accent: #9E4F2E;
+  --accent-soft: #EBDBC5;
+  --highlight: rgba(158, 79, 46, 0.18);
+  --shadow-lg: 0 20px 45px -15px rgba(59, 47, 35, 0.2), 0 4px 12px -4px rgba(59, 47, 35, 0.08);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+[data-theme="dark"] {
+  --bg: #141413;
+  --surface: #1D1C1A;
+  --surface-subtle: #252421;
+  --ink: #E6E2DA;
+  --muted: #9A948B;
+  --border: #2C2A27;
+  --accent: #D4825E;
+  --accent-soft: #2E221D;
+  --highlight: rgba(212, 130, 94, 0.24);
+  --shadow-lg: 0 24px 50px -15px rgba(0, 0, 0, 0.65), 0 4px 14px -4px rgba(0, 0, 0, 0.45);
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+::selection {
+  background-color: var(--highlight);
+  color: var(--ink);
+}
+
+.font-editorial {
+  font-family: var(--font-serif), Georgia, "Times New Roman", serif;
+}
+
+/* Editorial EPUB prose styling */
+.epub-prose {
+  color: var(--ink);
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  hyphens: auto;
+  text-rendering: optimizeLegibility;
+}
+
+.epub-prose h1,
+.epub-prose h2,
+.epub-prose h3,
+.epub-prose h4 {
+  font-family: var(--font-serif), Georgia, serif;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  margin-top: 2em;
+  margin-bottom: 0.75em;
+  color: var(--ink);
+}
+
+.epub-prose h1 {
+  font-size: 1.75em;
+  margin-top: 0.5em;
+}
+
+.epub-prose h2 {
+  font-size: 1.4em;
+}
+
+.epub-prose h3 {
+  font-size: 1.18em;
+}
+
+.epub-prose p {
+  margin-top: 0;
+  margin-bottom: 1.15em;
+  cursor: text;
+}
+
+.epub-prose blockquote {
+  margin: 1.5em 0;
+  padding: 0.2em 0 0.2em 1.25em;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  font-style: italic;
+}
+
+.epub-prose ul,
+.epub-prose ol {
+  margin: 1em 0 1.25em 1.5em;
+  padding: 0;
+}
+
+.epub-prose ul {
+  list-style-type: disc;
+}
+
+.epub-prose ol {
+  list-style-type: decimal;
+}
+
+.epub-prose li {
+  margin-bottom: 0.4em;
+}
+
+.epub-prose hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2.25em auto;
+  width: 30%;
+}
+
+.epub-prose img,
+.epub-prose svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.75em auto;
+  border-radius: 6px;
+}
+
+.epub-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.epub-prose a:hover {
+  text-decoration-color: var(--accent);
+}
+
+.epub-prose pre,
+.epub-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background-color: var(--surface-subtle);
+  border-radius: 4px;
+}
+
+.epub-prose code {
+  padding: 0.1em 0.35em;
+}
+
+.epub-prose pre {
+  padding: 1em;
+  overflow-x: auto;
+  margin: 1.5em 0;
+}
+
+.epub-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.5em 0;
+  font-size: 0.92em;
+}
+
+.epub-prose th,
+.epub-prose td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.55em 0.75em;
+  text-align: left;
 }
