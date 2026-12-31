@@ -108,4 +108,36 @@ describe('export-csv', () => {
     const [, row] = csv.split('\r\n');
     expect(row.startsWith('longing,saudade,')).toBe(true);
   });
+
+  it('returns header-only CSV for empty inputs and handles missing dates/ratings', () => {
+    expect(buildGoodreadsCsv([])).toBe(
+      'Title,Author,ISBN,My Rating,Average Rating,Publisher,Number of Pages,Date Read,Date Added,Exclusive Shelf,My Review'
+    );
+    expect(buildAnkiVocabCsv([])).toBe(
+      'English,Portuguese,Definition,Phonetic,Part of Speech,Context Sentence,Book,Kind,Direction,Mastery'
+    );
+    const book: BookRecord = {
+      id: '2',
+      user_id: 'u1',
+      title: 'Unrated Book',
+      author: 'Author',
+      language: 'en',
+      description: null,
+      cover_path: null,
+      cover_url: null,
+      epub_path: 'u1/2.epub',
+      file_size_bytes: 500,
+      toc: [],
+      chapter_count: 1,
+      current_chapter_index: 0,
+      scroll_progress: 0,
+      overall_progress: 0,
+      rating: null,
+      last_read_at: null,
+      created_at: 'invalid-date',
+      updated_at: 'invalid-date',
+    };
+    const [, row] = buildGoodreadsCsv([book]).split('\r\n');
+    expect(row).toBe('Unrated Book,Author,,0,,,,,,to-read,');
+  });
 });

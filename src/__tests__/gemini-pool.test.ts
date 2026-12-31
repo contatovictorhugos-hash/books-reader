@@ -35,11 +35,32 @@ describe('gemini-pool', () => {
 
   it('stops early on 401/403 authentication errors', async () => {
     const tried: string[] = [];
-    const result = await runWithGeminiPool(['m1', 'm2'], async (model) => {
-      tried.push(model);
-      return { ok: false, status: 403 };
-    });
+    const failures: Array<{ model: string; status?: number }> = [];
+    const result = await runWithGeminiPool(
+      ['m1', 'm2'],
+      async (model) => {
+        tried.push(model);
+        return { ok: false, status: 403 };
+      },
+      (info) => failures.push(info)
+    );
     expect(tried).toEqual(['m1']);
+    expect(failures).toEqual([{ model: 'm1', status: 403, reason: undefined }]);
+    expect(result).toBeNull();
+  });
+
+  it('continues across 500/503/empty responses and reports null if entire pool fails', async () => {
+    const failures: string[] = [];
+    const result = await runWithGeminiPool(
+      ['m1', 'm2', 'm3'],
+      async (model) => {
+        if (model === 'm1') return { ok: false, status: 500 };
+        if (model === 'm2') return { ok: false, status: 503 };
+        return { ok: false, reason: 'empty_response' };
+      },
+      (info) => failures.push(info.model)
+    );
+    expect(failures).toEqual(['m1', 'm2', 'm3']);
     expect(result).toBeNull();
   });
 });

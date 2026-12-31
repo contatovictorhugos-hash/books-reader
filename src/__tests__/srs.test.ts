@@ -52,4 +52,12 @@ describe('srs', () => {
     expect(getEnglishDisplayTerm(enEntry)).toBe('ember');
     expect(getPortugueseDisplayTerm(enEntry)).toBe('brasa');
   });
+
+  it('handles null, negative, and corrupt dates gracefully', () => {
+    expect(previewNextIntervalDays(-10, 'reviewing')).toBe(3);
+    expect(previewNextIntervalDays(null, 'learning')).toBe(1);
+    expect(isDueForReview({ next_review_at: '' })).toBe(true);
+    expect(isDueForReview({ next_review_at: 'not-a-date' })).toBe(true);
+    expect(formatReviewDue('not-a-date')).toBe('Due today');
+  });
 });

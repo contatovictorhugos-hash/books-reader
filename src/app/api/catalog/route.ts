@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase';
 import { parseGutenbergOpds, type CatalogBookItem } from '@/lib/gutenberg-opds';
+import {
+  hasZipMagicBytes,
+  isAllowedGutenbergHost,
+  isOriginHeaderAllowed,
+  isValidGutenbergId,
+} from '@/lib/security';
 import type { BookLanguage } from '@/types/reader';
 
 export const runtime = 'nodejs';
@@ -25,22 +31,7 @@ export interface CatalogResponse {
 }
 
 function isOriginAllowed(req: NextRequest): boolean {
-  const origin = req.headers.get('origin');
-  if (!origin) return true;
-  const hosts = new Set<string>([
-    'books-reader-nu.vercel.app',
-    'localhost:3000',
-    '127.0.0.1:3000',
-  ]);
-  if (process.env.VERCEL_URL) hosts.add(process.env.VERCEL_URL);
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    hosts.add(process.env.VERCEL_PROJECT_PRODUCTION_URL);
-  }
-  try {
-    return hosts.has(new URL(origin).host);
-  } catch {
-    return false;
-  }
+  return isOriginHeaderAllowed(req.headers.get('origin'));
 }
 
 function isRateLimited(
@@ -65,11 +56,6 @@ function isRateLimited(
     }
   }
   return false;
-}
-
-function isAllowedGutenbergHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  return h === 'www.gutenberg.org' || h === 'gutenberg.org' || h.endsWith('.gutenberg.org');
 }
 
 async function authenticateRequest(req: NextRequest) {
@@ -151,12 +137,7 @@ async function fetchGutenbergEpubWithSafeRedirects(startUrl: string): Promise<Ar
     }
 
     // Verify ZIP/EPUB magic bytes: PK\x03\x04
-    if (
-      merged[0] !== 0x50 ||
-      merged[1] !== 0x4b ||
-      merged[2] !== 0x03 ||
-      merged[3] !== 0x04
-    ) {
+    if (!hasZipMagicBytes(merged)) {
       return null;
     }
 
@@ -273,12 +254,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Payload too large.' }, { status: 413, headers: NO_STORE });
     }
     const parsed = JSON.parse(raw) as { gutenbergId?: unknown };
-    if (
-      typeof parsed?.gutenbergId === 'number' &&
-      Number.isInteger(parsed.gutenbergId) &&
-      parsed.gutenbergId >= 1 &&
-      parsed.gutenbergId <= 999999
-    ) {
+    if (isValidGutenbergId(parsed?.gutenbergId)) {
       gutenbergId = parsed.gutenbergId;
     }
   } catch {

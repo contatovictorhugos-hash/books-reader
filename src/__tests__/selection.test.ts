@@ -67,4 +67,19 @@ describe('selection TTS helpers', () => {
     });
     expect(formatVoiceLabel(v)).toBe('Aria · Natural');
   });
+
+  it('ranks Portuguese Natural/Enhanced voices above generic ones', () => {
+    const ptNatural = mockVoice({
+      name: 'Microsoft Francisca Online (Natural) - Portuguese (Brazil)',
+      lang: 'pt-BR',
+      localService: false,
+    });
+    const ptCompact = mockVoice({
+      name: 'Luciana Compact',
+      lang: 'pt-BR',
+      localService: true,
+    });
+    expect(scoreVoice(ptNatural, 'pt')).toBeGreaterThan(scoreVoice(ptCompact, 'pt'));
+    expect(scoreVoice(ptNatural, 'en')).toBe(-1);
+  });
 });

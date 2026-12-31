@@ -26,5 +26,7 @@ describe('epub helpers', () => {
     expect(resolvePath('OEBPS/text/', '../images/cover.jpg')).toBe('OEBPS/images/cover.jpg');
     expect(resolvePath('OEBPS/', './ch1.xhtml#section-2')).toBe('OEBPS/ch1.xhtml');
     expect(resolvePath('OEBPS/', '../../etc/passwd')).toBe('etc/passwd');
+    expect(resolvePath('OEBPS/', 'My%20Chapter%201.xhtml?foo=bar')).toBe('OEBPS/My Chapter 1.xhtml');
+    expect(resolvePath('OEBPS/', '/root/ch2.xhtml')).toBe('root/ch2.xhtml');
   });
 });
