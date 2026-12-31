@@ -25,9 +25,10 @@ Planned improvements for **Index**, focused first on maintainability, reliabilit
 - [ ] Set up a GitHub Actions CI workflow running `npm run lint`, typecheck, unit tests, and `npm run build` on every push and PR.
 - [ ] Add a lightweight scheduled keep-alive check so the Supabase Free project does not pause after 7 days of inactivity.
 
-### 3. Free AI API Keys & Provider Updates
-- [ ] Replace the hardcoded `gemini-2.5-flash` model in `src/app/api/explain/route.ts` with a configurable `GEMINI_MODEL` env var pointing to a current free-tier Flash model.
-- [ ] Add optional support for OpenAI-compatible free-tier providers (**Groq** / **OpenRouter**) as configurable fallbacks.
+### 3. Free AI API Keys & Model Fallback Pool
+- [ ] Replace the hardcoded `gemini-2.5-flash` model in `src/app/api/explain/route.ts` with a configurable **model pool** (`AI_MODEL_POOL` / `GEMINI_MODEL`) that automatically falls back to the next provider/model on `429`, `5xx`, timeout, or deprecation errors.
+- [ ] Support OpenAI-compatible free-tier providers (**Groq** / **OpenRouter**) alongside **Google AI Studio (Gemini)** inside the same fallback chain, skipping any provider without an API key configured.
+- [ ] Track the responding provider/model in the JSON response (without exposing secrets) and log failures cleanly for debugging.
 - [ ] Document setup clearly without exposing keys in git or logs.
 
 ### 4. Reader Voice & Audio Experience
