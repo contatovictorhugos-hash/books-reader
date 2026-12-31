@@ -387,6 +387,86 @@ body {
   transform: rotate(180deg);
 }
 
+/* Open Book 2-page spread & real CSS multi-column pagination */
+.open-book-shell {
+  position: relative;
+  border-radius: 10px 14px 14px 10px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  box-shadow:
+    0 20px 44px -20px rgba(25, 23, 20, 0.24),
+    0 4px 12px -4px rgba(25, 23, 20, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="dark"] .open-book-shell {
+  box-shadow:
+    0 24px 50px -20px rgba(0, 0, 0, 0.7),
+    0 6px 16px -6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.open-book-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 64px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(25, 23, 20, 0.03) 26%,
+    rgba(25, 23, 20, 0.085) 47%,
+    rgba(25, 23, 20, 0.13) 50%,
+    rgba(25, 23, 20, 0.075) 53%,
+    rgba(25, 23, 20, 0.025) 74%,
+    transparent 100%
+  );
+}
+
+[data-theme="dark"] .open-book-spine {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.14) 26%,
+    rgba(0, 0, 0, 0.34) 47%,
+    rgba(0, 0, 0, 0.5) 50%,
+    rgba(0, 0, 0, 0.32) 53%,
+    rgba(0, 0, 0, 0.12) 74%,
+    transparent 100%
+  );
+}
+
+.epub-paginated {
+  column-fill: auto;
+  will-change: transform;
+}
+
+.epub-paginated h1,
+.epub-paginated h2,
+.epub-paginated h3,
+.epub-paginated h4 {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.epub-paginated blockquote,
+.epub-paginated pre,
+.epub-paginated figure {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.epub-paginated img,
+.epub-paginated svg {
+  max-height: calc(100% - 2.5rem);
+  object-fit: contain;
+  break-inside: avoid;
+}
+
 /* Clean scrollbars */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

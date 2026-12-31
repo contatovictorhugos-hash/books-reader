@@ -5,23 +5,41 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
-  List,
-  SlidersHorizontal,
+  BookOpen,
   Bookmark,
   ChevronLeft,
   ChevronRight,
-  X,
+  ChevronsLeft,
+  ChevronsRight,
+  FileText,
+  Headphones,
+  List,
   Loader2,
-  Volume2,
-  Minus,
-  Plus,
   Maximize2,
   Minimize2,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Volume2,
+  X,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { EpubReaderEngine } from '@/lib/epub';
-import { extractLookupFromMouseUp, speakEnglish, type SelectedLookup } from '@/lib/selection';
+import {
+  extractLookupFromMouseUp,
+  extractVisiblePageText,
+  pauseSpeech,
+  resumeSpeech,
+  speakEnglish,
+  speakPageText,
+  stopSpeech,
+  type SelectedLookup,
+} from '@/lib/selection';
 import {
   getEnglishDisplayTerm,
   getPortugueseDisplayTerm,
@@ -38,10 +56,12 @@ import { LookupPopover } from '@/components/LookupPopover';
 import type {
   BookLanguage,
   BookRecord,
+  BookSearchResult,
   LoadedChapter,
   ReaderFontFamily,
   ReaderPreferences,
   ReaderTheme,
+  ReadingMode,
   TocItem,
   VocabEntry,
 } from '@/types/reader';
@@ -55,13 +75,6 @@ function getFontFamilyCss(family: ReaderFontFamily): string {
     default:
       return 'var(--font-serif), Georgia, serif';
   }
-}
-
-function estimateReadingMinutes(html: string): number {
-  const plain = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!plain) return 1;
-  const words = plain.split(' ').length;
-  return Math.max(1, Math.round(words / 220));
 }
 
 function escapeRegExp(value: string): string {
@@ -133,16 +146,37 @@ function highlightSavedTermsInHtml(html: string, terms: string[]): string {
   return doc.body.innerHTML;
 }
 
+function renderSnippetHighlight(snippet: string, matchText: string) {
+  if (!matchText) return snippet;
+  const regex = new RegExp(`(${escapeRegExp(matchText)})`, 'gi');
+  const parts = snippet.split(regex);
+  return parts.map((part, idx) =>
+    part.toLowerCase() === matchText.toLowerCase() ? (
+      <mark
+        key={idx}
+        className="rounded px-0.5 font-medium"
+        style={{ backgroundColor: 'var(--highlight)', color: 'var(--ink)' }}
+      >
+        {part}
+      </mark>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 export function ReaderView({ bookId }: { bookId: string }) {
   const { user } = useUserSession();
   const searchParams = useSearchParams();
   const requestedChapterParam = searchParams.get('chapter');
 
   const engineRef = useRef<EpubReaderEngine | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const restoringScrollRef = useRef(false);
-  const lastScrollYRef = useRef(0);
+  const pendingRatioRef = useRef<number | null>(null);
+  const pendingJumpEndRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [book, setBook] = useState<BookRecord | null>(null);
   const [chapter, setChapter] = useState<LoadedChapter | null>(null);
@@ -155,17 +189,34 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [prefs, setPrefs] = useState<ReaderPreferences>(() =>
     typeof window === 'undefined' ? DEFAULT_PREFERENCES : loadLocalPreferences()
   );
+  const [bookLang, setBookLang] = useState<BookLanguage>('en');
+
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [vocabOpen, setVocabOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [vocabScope, setVocabScope] = useState<'all' | 'chapter'>('all');
-  const [headerHidden, setHeaderHidden] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [bookLang, setBookLang] = useState<BookLanguage>('en');
 
   const [lookup, setLookup] = useState<SelectedLookup | null>(null);
   const [bookVocab, setBookVocab] = useState<VocabEntry[]>([]);
-  const [scrollPct, setScrollPct] = useState(0);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<BookSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Real CSS multi-column pagination state
+  const [stageSize, setStageSize] = useState({ width: 1024, height: 600 });
+  const [spreadIndex, setSpreadIndex] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [disableSlideAnim, setDisableSlideAnim] = useState(true);
+
+  // Continuous page TTS state
+  const [ttsOpen, setTtsOpen] = useState(false);
+  const [ttsPlaying, setTtsPlaying] = useState(false);
+  const [ttsPaused, setTtsPaused] = useState(false);
+  const [ttsRate, setTtsRate] = useState<0.75 | 1 | 1.25>(1);
 
   useEffect(() => {
     applyThemeAttribute(prefs.theme);
@@ -184,14 +235,67 @@ export function ReaderView({ bookId }: { bookId: string }) {
     };
   }, [user?.id]);
 
-  const updatePrefs = useCallback((patch: Partial<ReaderPreferences>) => {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      applyThemeAttribute(next.theme);
-      void saveRemotePreferences(next, user?.id);
-      return next;
-    });
-  }, [user?.id]);
+  // Measure available reader stage via ResizeObserver
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      setStageSize({ width: el.clientWidth, height: el.clientHeight });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loading, focusMode]);
+
+  const isTwoPage = prefs.reading_mode === 'book' && stageSize.width >= 900;
+
+  const layout = useMemo(() => {
+    const horizPad = isTwoPage ? 84 : stageSize.width < 640 ? 28 : 64;
+    const vertPad = isTwoPage ? 44 : stageSize.width < 640 ? 20 : 28;
+    const gap = isTwoPage ? 72 : 48;
+
+    const maxInnerW = isTwoPage
+      ? Math.min(1120, Math.max(680, stageSize.width - horizPad - 48))
+      : Math.min(prefs.column_width, Math.max(240, stageSize.width - horizPad));
+
+    const innerWidth = Math.max(220, Math.floor(maxInnerW));
+    const innerHeight = Math.max(
+      200,
+      Math.floor(stageSize.height - vertPad - (isTwoPage ? 20 : 0))
+    );
+    const colWidth = isTwoPage
+      ? Math.max(200, Math.floor((innerWidth - gap) / 2))
+      : innerWidth;
+    const stepPx = isTwoPage ? colWidth * 2 + gap * 2 : colWidth + gap;
+
+    return { innerWidth, innerHeight, colWidth, gap, stepPx };
+  }, [isTwoPage, prefs.column_width, stageSize.width, stageSize.height]);
+
+  const totalSpreads = isTwoPage
+    ? Math.max(1, Math.ceil(totalPages / 2))
+    : Math.max(1, totalPages);
+
+  const currentPageStart = isTwoPage ? spreadIndex * 2 + 1 : spreadIndex + 1;
+  const currentPageEnd = isTwoPage
+    ? Math.min(totalPages, spreadIndex * 2 + 2)
+    : currentPageStart;
+  const chapterRatio = totalSpreads > 1 ? spreadIndex / (totalSpreads - 1) : 0;
+
+  const updatePrefs = useCallback(
+    (patch: Partial<ReaderPreferences>) => {
+      // Preserve reading position ratio when reflowing typography / mode
+      pendingRatioRef.current = totalSpreads > 1 ? spreadIndex / (totalSpreads - 1) : 0;
+      setDisableSlideAnim(true);
+      setPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        applyThemeAttribute(next.theme);
+        void saveRemotePreferences(next, user?.id);
+        return next;
+      });
+    },
+    [spreadIndex, totalSpreads, user?.id]
+  );
 
   const updateBookLanguage = useCallback(
     async (nextLang: BookLanguage) => {
@@ -207,11 +311,52 @@ export function ReaderView({ bookId }: { bookId: string }) {
           .eq('id', bookId)
           .eq('user_id', user.id);
       } catch {
-        // Keep local language override active
+        // Keep local override active
       }
     },
     [bookId, user]
   );
+
+  const stopPageAudio = useCallback(() => {
+    stopSpeech();
+    setTtsPlaying(false);
+    setTtsPaused(false);
+  }, []);
+
+  const playVisiblePageAudio = useCallback(
+    (rateOverride?: 0.75 | 1 | 1.25) => {
+      const article = articleRef.current;
+      const vp = article?.parentElement;
+      if (!article || !vp) return;
+
+      const text = extractVisiblePageText(article, vp);
+      if (!text) return;
+
+      setTtsOpen(true);
+      setTtsPlaying(true);
+      setTtsPaused(false);
+
+      speakPageText(text, {
+        lang: bookLang,
+        rate: rateOverride ?? ttsRate,
+        onEnd: () => {
+          setTtsPlaying(false);
+          setTtsPaused(false);
+        },
+        onError: () => {
+          setTtsPlaying(false);
+          setTtsPaused(false);
+        },
+      });
+    },
+    [bookLang, ttsRate]
+  );
+
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+    };
+  }, []);
 
   const loadBookVocab = useCallback(async () => {
     if (!user) return;
@@ -226,17 +371,17 @@ export function ReaderView({ bookId }: { bookId: string }) {
   }, [bookId, user]);
 
   const persistProgress = useCallback(
-    async (chapterIndex: number, scrollProgress: number, chapterCount: number) => {
+    async (chapterIndex: number, ratioInChapter: number, chapterCount: number) => {
       if (chapterCount <= 0 || !user) return;
-      const clampedScroll = Math.max(0, Math.min(1, scrollProgress));
-      const overall = Math.min(1, (chapterIndex + clampedScroll) / chapterCount);
+      const clamped = Math.max(0, Math.min(1, ratioInChapter));
+      const overall = Math.min(1, (chapterIndex + clamped) / chapterCount);
       try {
         const supabase = getSupabaseClient();
         await supabase
           .from('books')
           .update({
             current_chapter_index: chapterIndex,
-            scroll_progress: clampedScroll,
+            scroll_progress: clamped,
             overall_progress: overall,
             last_read_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
@@ -251,43 +396,28 @@ export function ReaderView({ bookId }: { bookId: string }) {
   );
 
   const openChapter = useCallback(
-    async (index: number, restoreScroll = 0) => {
+    async (index: number, targetRatio = 0, goToLastPage = false) => {
       const engine = engineRef.current;
       if (!engine) return;
 
+      stopPageAudio();
       setChapterLoading(true);
       setLookup(null);
-      setHeaderHidden(false);
+      setDisableSlideAnim(true);
+      pendingJumpEndRef.current = goToLastPage;
+      pendingRatioRef.current = goToLastPage ? 1 : targetRatio;
       try {
         const loaded = await engine.loadChapter(index);
         setChapter(loaded);
-        restoringScrollRef.current = true;
-
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const maxScroll =
-              document.documentElement.scrollHeight - window.innerHeight;
-            const targetY = restoreScroll > 0 && maxScroll > 0 ? maxScroll * restoreScroll : 0;
-            window.scrollTo({
-              top: targetY,
-              behavior: restoreScroll > 0.02 ? 'smooth' : ('instant' as ScrollBehavior),
-            });
-            lastScrollYRef.current = targetY;
-            setScrollPct(restoreScroll);
-            setTimeout(() => {
-              restoringScrollRef.current = false;
-            }, 350);
-          });
-        });
-
-        void persistProgress(loaded.index, restoreScroll, engine.chapterCount);
+        setSpreadIndex(0);
       } finally {
         setChapterLoading(false);
       }
     },
-    [persistProgress]
+    [stopPageAudio]
   );
 
+  // Initial load
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -340,9 +470,9 @@ export function ReaderView({ bookId }: { bookId: string }) {
         const startChapter = hasRequested
           ? parsedRequested
           : Math.min(record.current_chapter_index ?? 0, engine.chapterCount - 1);
-        const startScroll = hasRequested ? 0 : record.scroll_progress ?? 0;
+        const startRatio = hasRequested ? 0 : record.scroll_progress ?? 0;
 
-        await openChapter(startChapter, startScroll);
+        await openChapter(startChapter, startRatio, false);
         void loadBookVocab();
       } catch (err) {
         if (active) {
@@ -356,117 +486,268 @@ export function ReaderView({ bookId }: { bookId: string }) {
     void init();
     return () => {
       active = false;
+      stopSpeech();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       engineRef.current?.revokeAssetUrls();
       engineRef.current = null;
     };
   }, [bookId, user, requestedChapterParam, openChapter, loadBookVocab]);
 
+  const savedTermsKey = useMemo(
+    () => bookVocab.map((v) => v.normalized_term).sort().join('|'),
+    [bookVocab]
+  );
+
+  const decoratedChapterHtml = useMemo(() => {
+    if (!chapter?.html) return '';
+    const terms = savedTermsKey ? savedTermsKey.split('|') : [];
+    return highlightSavedTermsInHtml(chapter.html, terms);
+  }, [chapter, savedTermsKey]);
+
+  // Measure real CSS multi-column page count whenever chapter HTML, layout, or typography changes
   useEffect(() => {
-    const onScroll = () => {
-      const currentY = window.scrollY;
-      const delta = currentY - lastScrollYRef.current;
+    if (!chapter || chapterLoading) return;
+    const article = articleRef.current;
+    if (!article) return;
 
-      if (!settingsOpen && !tocOpen && !vocabOpen && !lookup) {
-        if (currentY < 100) {
-          setHeaderHidden(false);
-        } else if (delta > 10 && currentY > 140) {
-          setHeaderHidden(true);
-        } else if (delta < -8) {
-          setHeaderHidden(false);
+    const raf = requestAnimationFrame(() => {
+      const singleStep = layout.colWidth + layout.gap;
+      const computedPages = Math.max(
+        1,
+        Math.round((article.scrollWidth + layout.gap) / singleStep)
+      );
+      const spreads = isTwoPage ? Math.max(1, Math.ceil(computedPages / 2)) : computedPages;
+      setTotalPages(computedPages);
+
+      setSpreadIndex((prev) => {
+        if (pendingJumpEndRef.current) {
+          pendingJumpEndRef.current = false;
+          pendingRatioRef.current = null;
+          return spreads - 1;
         }
-      }
-      lastScrollYRef.current = currentY;
+        if (pendingRatioRef.current !== null) {
+          const target = Math.round(pendingRatioRef.current * Math.max(0, spreads - 1));
+          pendingRatioRef.current = null;
+          return Math.max(0, Math.min(spreads - 1, target));
+        }
+        return Math.max(0, Math.min(spreads - 1, prev));
+      });
 
-      if (restoringScrollRef.current || !chapter || !engineRef.current) return;
-      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, currentY / maxScroll)) : 1;
-      setScrollPct(ratio);
+      requestAnimationFrame(() => {
+        setDisableSlideAnim(false);
+      });
+    });
 
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      const currentChapterIdx = chapter.index;
-      const count = engineRef.current.chapterCount;
-      saveTimerRef.current = setTimeout(() => {
-        void persistProgress(currentChapterIdx, ratio, count);
-      }, 1200);
-    };
+    return () => cancelAnimationFrame(raf);
+  }, [
+    chapter,
+    chapterLoading,
+    decoratedChapterHtml,
+    layout.colWidth,
+    layout.gap,
+    layout.innerHeight,
+    prefs.font_size,
+    prefs.line_height,
+    prefs.font_family,
+    isTwoPage,
+  ]);
 
-    const flushProgress = () => {
-      if (chapter && engineRef.current) {
-        const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-        const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 1;
-        void persistProgress(chapter.index, ratio, engineRef.current.chapterCount);
-      }
-    };
+  // Debounced exact page persistence
+  useEffect(() => {
+    if (!chapter || !engineRef.current || chapterLoading) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const chIdx = chapter.index;
+    const count = engineRef.current.chapterCount;
+    const ratio = totalSpreads > 1 ? spreadIndex / (totalSpreads - 1) : 0;
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') flushProgress();
-    };
+    saveTimerRef.current = setTimeout(() => {
+      void persistProgress(chIdx, ratio, count);
+    }, 900);
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('pagehide', flushProgress);
-    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('pagehide', flushProgress);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [chapter, persistProgress, settingsOpen, tocOpen, vocabOpen, lookup]);
+  }, [chapter, chapterLoading, spreadIndex, totalSpreads, persistProgress]);
 
+  // Flush exact page on visibility change / pagehide
+  useEffect(() => {
+    const flush = () => {
+      if (!chapter || !engineRef.current) return;
+      const ratio = totalSpreads > 1 ? spreadIndex / (totalSpreads - 1) : 0;
+      void persistProgress(chapter.index, ratio, engineRef.current.chapterCount);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [chapter, spreadIndex, totalSpreads, persistProgress]);
+
+  const goNextPage = useCallback(() => {
+    if (!chapter) return;
+    stopPageAudio();
+    setLookup(null);
+    if (spreadIndex < totalSpreads - 1) {
+      setDisableSlideAnim(false);
+      setSpreadIndex((s) => s + 1);
+    } else if (chapter.index < totalChapters - 1) {
+      void openChapter(chapter.index + 1, 0, false);
+    }
+  }, [chapter, spreadIndex, totalSpreads, totalChapters, openChapter, stopPageAudio]);
+
+  const goPrevPage = useCallback(() => {
+    if (!chapter) return;
+    stopPageAudio();
+    setLookup(null);
+    if (spreadIndex > 0) {
+      setDisableSlideAnim(false);
+      setSpreadIndex((s) => s - 1);
+    } else if (chapter.index > 0) {
+      void openChapter(chapter.index - 1, 1, true);
+    }
+  }, [chapter, spreadIndex, openChapter, stopPageAudio]);
+
+  const goPrevChapter = useCallback(() => {
+    if (chapter && chapter.index > 0) {
+      void openChapter(chapter.index - 1, 0, false);
+    }
+  }, [chapter, openChapter]);
+
+  const goNextChapter = useCallback(() => {
+    if (chapter && chapter.index < totalChapters - 1) {
+      void openChapter(chapter.index + 1, 0, false);
+    }
+  }, [chapter, totalChapters, openChapter]);
+
+  // Debounced full-book search
+  useEffect(() => {
+    if (!searchOpen) return;
+    const engine = engineRef.current;
+    if (!engine) return;
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) return;
+
+    let active = true;
+    const timer = setTimeout(() => {
+      setSearching(true);
+      void engine.searchBook(trimmed).then((hits) => {
+        if (active) {
+          setSearchResults(hits);
+          setSearching(false);
+        }
+      });
+    }, 220);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, searchOpen]);
+
+  // Focus search input when opening drawer
+  useEffect(() => {
+    if (searchOpen) {
+      setTimeout(() => searchInputRef.current?.focus(), 60);
+    }
+  }, [searchOpen]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const isTyping =
+        target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 
       if (e.key === 'Escape') {
-        if (lookup || tocOpen || settingsOpen || vocabOpen) {
+        if (lookup || tocOpen || settingsOpen || vocabOpen || searchOpen) {
           setLookup(null);
           setTocOpen(false);
           setSettingsOpen(false);
           setVocabOpen(false);
+          setSearchOpen(false);
         } else if (focusMode) {
           setFocusMode(false);
         }
-      } else if (e.key === 't' || e.key === 'T') {
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        setSearchOpen(true);
+        setTocOpen(false);
+        setSettingsOpen(false);
+        setVocabOpen(false);
+        return;
+      }
+
+      if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         setTocOpen((v) => !v);
         setSettingsOpen(false);
         setVocabOpen(false);
-      } else if (e.key === 'f' || e.key === 'F') {
+        setSearchOpen(false);
+        return;
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setFocusMode((v) => !v);
         setSettingsOpen(false);
         setTocOpen(false);
         setVocabOpen(false);
-      } else if (
-        e.key === 'ArrowLeft' &&
-        chapter &&
-        chapter.index > 0 &&
-        !lookup &&
-        !tocOpen &&
-        !settingsOpen &&
-        !vocabOpen
-      ) {
-        void openChapter(chapter.index - 1, 0);
-      } else if (
-        e.key === 'ArrowRight' &&
-        chapter &&
-        engineRef.current &&
-        chapter.index < engineRef.current.chapterCount - 1 &&
-        !lookup &&
-        !tocOpen &&
-        !settingsOpen &&
-        !vocabOpen
-      ) {
-        void openChapter(chapter.index + 1, 0);
+        setSearchOpen(false);
+        return;
+      }
+
+      if (lookup || tocOpen || settingsOpen || vocabOpen || searchOpen) return;
+
+      if (e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goPrevChapter();
+      } else if (e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        goNextChapter();
+      } else if (e.key === '[') {
+        e.preventDefault();
+        goPrevChapter();
+      } else if (e.key === ']') {
+        e.preventDefault();
+        goNextChapter();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goNextPage();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goPrevPage();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        if (e.shiftKey) goPrevPage();
+        else goNextPage();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chapter, lookup, tocOpen, settingsOpen, vocabOpen, focusMode, openChapter]);
+  }, [
+    lookup,
+    tocOpen,
+    settingsOpen,
+    vocabOpen,
+    searchOpen,
+    focusMode,
+    goNextPage,
+    goPrevPage,
+    goNextChapter,
+    goPrevChapter,
+  ]);
 
+  // Close lookup popover when clicking outside
   useEffect(() => {
     if (!lookup) return;
     const onMouseDown = (e: MouseEvent) => {
@@ -488,7 +769,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
       if (href) {
         const idx = engineRef.current.resolveHrefToChapterIndex(chapter.href, href);
         if (idx !== null) {
-          void openChapter(idx, 0);
+          void openChapter(idx, 0, false);
         }
       }
     }
@@ -506,24 +787,8 @@ export function ReaderView({ bookId }: { bookId: string }) {
   };
 
   const overallProgress = chapter
-    ? Math.min(1, (chapter.index + scrollPct) / Math.max(1, totalChapters))
+    ? Math.min(1, (chapter.index + chapterRatio) / Math.max(1, totalChapters))
     : book?.overall_progress ?? 0;
-
-  const readingMinutes = useMemo(
-    () => (chapter ? estimateReadingMinutes(chapter.html) : 1),
-    [chapter]
-  );
-
-  const savedTermsKey = useMemo(
-    () => bookVocab.map((v) => v.normalized_term).sort().join('|'),
-    [bookVocab]
-  );
-
-  const decoratedChapterHtml = useMemo(() => {
-    if (!chapter?.html) return '';
-    const terms = savedTermsKey ? savedTermsKey.split('|') : [];
-    return highlightSavedTermsInHtml(chapter.html, terms);
-  }, [chapter, savedTermsKey]);
 
   const chapterVocab = useMemo(
     () => (chapter ? bookVocab.filter((v) => v.chapter_index === chapter.index) : []),
@@ -533,13 +798,18 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const visibleDrawerVocab = vocabScope === 'chapter' ? chapterVocab : bookVocab;
   const savedSet = new Set(bookVocab.map((v) => v.normalized_term));
 
+  const canGoPrevPage = chapter ? spreadIndex > 0 || chapter.index > 0 : false;
+  const canGoNextPage = chapter
+    ? spreadIndex < totalSpreads - 1 || chapter.index < totalChapters - 1
+    : false;
+
   if (loading) {
     return (
-      <div className="flex min-h-[100svh] flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-[100svh] flex-col items-center justify-center gap-3 px-6 text-center">
         <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent)' }} />
         <p className="font-editorial text-xl">Opening your book…</p>
         <p className="text-xs" style={{ color: 'var(--muted)' }}>
-          Sanitizing chapters safely in your browser.
+          Paginating chapters safely in your browser.
         </p>
       </div>
     );
@@ -547,7 +817,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
   if (error || !book) {
     return (
-      <div className="flex min-h-[100svh] flex-col items-center justify-center gap-5 px-6 text-center">
+      <div className="flex h-[100svh] flex-col items-center justify-center gap-5 px-6 text-center">
         <p className="font-editorial text-3xl">{error ?? 'Book not found'}</p>
         <Link
           href="/"
@@ -562,14 +832,14 @@ export function ReaderView({ bookId }: { bookId: string }) {
   }
 
   return (
-    <div className="flex min-h-[100svh] flex-col">
+    <div className="flex h-[100svh] w-full flex-col overflow-hidden">
       {/* Whisper-thin fixed progress bar */}
       <div
-        className="fixed left-0 right-0 top-0 z-50 h-[2px]"
-        style={{ backgroundColor: 'color-mix(in srgb, var(--border) 60%, transparent)' }}
+        className="h-[2px] w-full shrink-0"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--border) 70%, transparent)' }}
       >
         <div
-          className="h-full transition-all duration-150"
+          className="h-full transition-all duration-200"
           style={{
             width: `${Math.round(overallProgress * 100)}%`,
             backgroundColor: 'var(--accent)',
@@ -577,265 +847,617 @@ export function ReaderView({ bookId }: { bookId: string }) {
         />
       </div>
 
-      {/* Auto-hiding translucent header (hidden completely in Focus Mode) */}
-      <header
-        className={`fixed left-0 right-0 top-0 z-30 border-b backdrop-blur-xl transition-all duration-300 ${
-          headerHidden || focusMode
-            ? '-translate-y-full opacity-0 pointer-events-none'
-            : 'translate-y-0 opacity-100'
-        }`}
-        style={{
-          borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
-          backgroundColor: 'color-mix(in srgb, var(--bg) 96%, transparent)',
-        }}
-      >
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Link
-              href="/"
-              aria-label="Back to library"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:opacity-75"
-              style={{ color: 'var(--muted)' }}
-            >
-              <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-            </Link>
-            <div className="min-w-0 pl-0.5">
-              <p className="truncate font-editorial text-[15px] font-medium leading-tight">
-                {book.title}
-              </p>
-              <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                {chapter?.title ?? 'Chapter 1'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setFocusMode((v) => !v);
-                setTocOpen(false);
-                setSettingsOpen(false);
-                setVocabOpen(false);
-              }}
-              aria-label="Toggle focus mode"
-              title="Focus mode (F)"
-              className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
-              style={{
-                backgroundColor: focusMode ? 'var(--surface-subtle)' : 'transparent',
-                color: 'var(--ink)',
-              }}
-            >
-              <Maximize2 className="h-4 w-4" strokeWidth={1.7} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setTocOpen(true);
-                setSettingsOpen(false);
-                setVocabOpen(false);
-              }}
-              aria-label="Open table of contents"
-              title="Table of contents (T)"
-              className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
-              style={{
-                backgroundColor: tocOpen ? 'var(--surface-subtle)' : 'transparent',
-                color: 'var(--ink)',
-              }}
-            >
-              <List className="h-4 w-4" strokeWidth={1.7} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsOpen((v) => !v);
-                setTocOpen(false);
-                setVocabOpen(false);
-              }}
-              aria-label="Open reading studio"
-              title="Reading studio"
-              className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
-              style={{
-                backgroundColor: settingsOpen ? 'var(--surface-subtle)' : 'transparent',
-                color: 'var(--ink)',
-              }}
-            >
-              <SlidersHorizontal className="h-4 w-4" strokeWidth={1.7} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setVocabScope('all');
-                setVocabOpen(true);
-                setTocOpen(false);
-                setSettingsOpen(false);
-                void loadBookVocab();
-              }}
-              aria-label="Open book vocabulary"
-              title="Saved vocabulary"
-              className="relative flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
-              style={{
-                backgroundColor: vocabOpen ? 'var(--surface-subtle)' : 'transparent',
-                color: 'var(--ink)',
-              }}
-            >
-              <Bookmark className="h-4 w-4" strokeWidth={1.7} />
-              {bookVocab.length > 0 && (
-                <span
-                  className="absolute right-1 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-semibold text-white"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  {bookVocab.length}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Subtle floating Focus Mode exit control */}
-      {focusMode && (
-        <button
-          type="button"
-          onClick={() => setFocusMode(false)}
-          aria-label="Exit focus mode"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium backdrop-blur-md transition-opacity hover:opacity-100 opacity-75 cursor-pointer"
+      {/* Top Reader Header (hidden in Focus Mode) */}
+      {!focusMode && (
+        <header
+          className="z-20 shrink-0 border-b backdrop-blur-xl"
           style={{
-            borderColor: 'var(--border-strong)',
-            backgroundColor: 'color-mix(in srgb, var(--surface) 88%, transparent)',
-            color: 'var(--ink)',
-            boxShadow: 'var(--shadow-card)',
+            borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
+            backgroundColor: 'color-mix(in srgb, var(--bg) 96%, transparent)',
           }}
         >
-          <Minimize2 className="h-3.5 w-3.5" />
-          <span>Exit focus</span>
-          <span className="keycap">F</span>
-        </button>
+          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
+            {/* Left: Back + Title + Discreet chapter steppers */}
+            <div className="flex min-w-0 items-center gap-1">
+              <Link
+                href="/"
+                aria-label="Back to library"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:opacity-75"
+                style={{ color: 'var(--muted)' }}
+              >
+                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+              </Link>
+              <div className="min-w-0 pl-0.5 pr-2">
+                <p className="truncate font-editorial text-[14px] font-medium leading-tight sm:text-[15px]">
+                  {book.title}
+                </p>
+                <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {chapter?.title ?? 'Chapter 1'}
+                </p>
+              </div>
+
+              <div
+                className="hidden items-center gap-0.5 rounded-full border p-0.5 lg:flex"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+              >
+                <button
+                  type="button"
+                  disabled={!chapter || chapter.index <= 0}
+                  onClick={goPrevChapter}
+                  aria-label="Previous chapter"
+                  title="Previous chapter (Shift+← or [)"
+                  className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                  style={{ color: 'var(--ink-soft)' }}
+                >
+                  <ChevronsLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!chapter || chapter.index >= totalChapters - 1}
+                  onClick={goNextChapter}
+                  aria-label="Next chapter"
+                  title="Next chapter (Shift+→ or ])"
+                  className="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                  style={{ color: 'var(--ink-soft)' }}
+                >
+                  <ChevronsRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Right: Controls */}
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+              {/* Reading mode toggle (Kindle vs Open Book) on desktop */}
+              <div
+                className="mr-1 hidden items-center rounded-full border p-0.5 md:flex"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+                role="group"
+                aria-label="Reading mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => updatePrefs({ reading_mode: 'kindle' })}
+                  aria-label="Single page Kindle mode"
+                  title="Kindle mode (1 page)"
+                  className="flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      prefs.reading_mode === 'kindle' ? 'var(--surface-subtle)' : 'transparent',
+                    color:
+                      prefs.reading_mode === 'kindle' ? 'var(--ink)' : 'var(--muted)',
+                  }}
+                >
+                  <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updatePrefs({ reading_mode: 'book' })}
+                  aria-label="Open Book two-page mode"
+                  title="Open Book mode (2 pages)"
+                  className="flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      prefs.reading_mode === 'book' ? 'var(--surface-subtle)' : 'transparent',
+                    color:
+                      prefs.reading_mode === 'book' ? 'var(--ink)' : 'var(--muted)',
+                  }}
+                >
+                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+
+              {/* Continuous Page TTS */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (ttsOpen && ttsPlaying) {
+                    stopPageAudio();
+                    setTtsOpen(false);
+                  } else {
+                    playVisiblePageAudio();
+                  }
+                }}
+                aria-label="Read current page aloud"
+                title="Listen to current page"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: ttsOpen ? 'var(--accent-soft)' : 'transparent',
+                  color: ttsOpen ? 'var(--accent)' : 'var(--ink)',
+                }}
+              >
+                <Headphones className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+
+              {/* Search inside book */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(true);
+                  setTocOpen(false);
+                  setSettingsOpen(false);
+                  setVocabOpen(false);
+                }}
+                aria-label="Search inside book"
+                title="Search inside book (/)"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: searchOpen ? 'var(--surface-subtle)' : 'transparent',
+                  color: 'var(--ink)',
+                }}
+              >
+                <Search className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+
+              {/* Focus Mode */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusMode(true);
+                  setTocOpen(false);
+                  setSettingsOpen(false);
+                  setVocabOpen(false);
+                  setSearchOpen(false);
+                }}
+                aria-label="Enter focus mode"
+                title="Focus mode (F)"
+                className="hidden h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer sm:flex"
+                style={{ color: 'var(--ink)' }}
+              >
+                <Maximize2 className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+
+              {/* TOC */}
+              <button
+                type="button"
+                onClick={() => {
+                  setTocOpen(true);
+                  setSettingsOpen(false);
+                  setVocabOpen(false);
+                  setSearchOpen(false);
+                }}
+                aria-label="Open table of contents"
+                title="Table of contents (T)"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: tocOpen ? 'var(--surface-subtle)' : 'transparent',
+                  color: 'var(--ink)',
+                }}
+              >
+                <List className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+
+              {/* Reading Studio */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen((v) => !v);
+                  setTocOpen(false);
+                  setVocabOpen(false);
+                  setSearchOpen(false);
+                }}
+                aria-label="Open reading studio"
+                title="Reading studio"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: settingsOpen ? 'var(--surface-subtle)' : 'transparent',
+                  color: 'var(--ink)',
+                }}
+              >
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+
+              {/* Book Vocabulary */}
+              <button
+                type="button"
+                onClick={() => {
+                  setVocabScope('all');
+                  setVocabOpen(true);
+                  setTocOpen(false);
+                  setSettingsOpen(false);
+                  setSearchOpen(false);
+                  void loadBookVocab();
+                }}
+                aria-label="Open book vocabulary"
+                title="Saved vocabulary"
+                className="relative flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: vocabOpen ? 'var(--surface-subtle)' : 'transparent',
+                  color: 'var(--ink)',
+                }}
+              >
+                <Bookmark className="h-4 w-4" strokeWidth={1.7} />
+                {bookVocab.length > 0 && (
+                  <span
+                    className="absolute right-1 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-semibold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    {bookVocab.length}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
       )}
 
-      {/* Main reading canvas */}
+      {/* Paginated Reading Stage (strictly bounded to viewport height) */}
       <main
-        className={`flex-1 px-6 sm:px-12 transition-[padding] duration-300 ${
-          focusMode ? 'pb-16 pt-16 sm:pt-20' : 'pb-24 pt-24 sm:pt-28'
-        }`}
+        ref={stageRef}
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-3 py-2 sm:px-6"
       >
-        <div
-          className="mx-auto transition-[max-width] duration-200"
-          style={{ maxWidth: `${prefs.column_width}px` }}
-        >
-          {chapter && !focusMode && (
-            <div
-              className="mb-10 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-[11px]"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-            >
-              <span className="uppercase tracking-[0.18em]">
-                Chapter {chapter.index + 1} of {totalChapters} · {bookLang.toUpperCase()}
-              </span>
-              <span className="font-editorial italic text-xs">
-                ~{readingMinutes} min read · Tap a word or select a phrase
-              </span>
-            </div>
-          )}
+        {/* Discreet side page-turn buttons on desktop */}
+        {canGoPrevPage && (
+          <button
+            type="button"
+            onClick={goPrevPage}
+            aria-label="Previous page"
+            title="Previous page (←)"
+            className="absolute left-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border opacity-35 transition-all hover:opacity-95 cursor-pointer sm:left-4 md:flex"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              color: 'var(--ink)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+        )}
 
-          {chapterLoading ? (
-            <div className="flex items-center justify-center py-28">
-              <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--muted)' }} />
-            </div>
-          ) : (
-            <article
-              ref={articleRef}
-              onClick={handleArticleClick}
-              onMouseUp={handleArticleMouseUp}
-              className="epub-prose animate-fade-up"
+        {canGoNextPage && (
+          <button
+            type="button"
+            onClick={goNextPage}
+            aria-label="Next page"
+            title="Next page (→ or Space)"
+            className="absolute right-2 top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border opacity-35 transition-all hover:opacity-95 cursor-pointer sm:right-4 md:flex"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              color: 'var(--ink)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        )}
+
+        {chapterLoading ? (
+          <div className="flex items-center justify-center">
+            <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--muted)' }} />
+          </div>
+        ) : (
+          <div
+            className={isTwoPage ? 'open-book-shell px-9 py-6' : 'relative'}
+            style={
+              isTwoPage
+                ? {
+                    width: `${layout.innerWidth + 72}px`,
+                    height: `${layout.innerHeight + 48}px`,
+                  }
+                : undefined
+            }
+          >
+            {isTwoPage && <div className="open-book-spine" aria-hidden="true" />}
+
+            {/* Strict horizontal/vertical clipped viewport window */}
+            <div
+              className="relative overflow-hidden"
               style={{
-                fontFamily: getFontFamilyCss(prefs.font_family),
-                fontSize: `${prefs.font_size}px`,
-                lineHeight: prefs.line_height,
+                width: `${layout.innerWidth}px`,
+                height: `${layout.innerHeight}px`,
               }}
-              dangerouslySetInnerHTML={{ __html: decoratedChapterHtml }}
-            />
-          )}
+            >
+              <article
+                ref={articleRef}
+                onClick={handleArticleClick}
+                onMouseUp={handleArticleMouseUp}
+                className="epub-prose epub-paginated"
+                style={{
+                  width: `${layout.innerWidth}px`,
+                  height: `${layout.innerHeight}px`,
+                  columnWidth: `${layout.colWidth}px`,
+                  columnGap: `${layout.gap}px`,
+                  fontFamily: getFontFamilyCss(prefs.font_family),
+                  fontSize: `${prefs.font_size}px`,
+                  lineHeight: prefs.line_height,
+                  transform: `translate3d(-${spreadIndex * layout.stepPx}px, 0, 0)`,
+                  transition: disableSlideAnim
+                    ? 'none'
+                    : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+                dangerouslySetInnerHTML={{ __html: decoratedChapterHtml }}
+              />
+            </div>
+          </div>
+        )}
 
-          {/* End-of-chapter review shortcut when words were saved here */}
-          {chapter && !focusMode && chapterVocab.length > 0 && (
+        {/* Floating TTS Control Bar */}
+        {ttsOpen && (
+          <div
+            role="region"
+            aria-label="Audio playback controls"
+            className="animate-popover-in absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-md"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'color-mix(in srgb, var(--surface) 94%, transparent)',
+              boxShadow: 'var(--shadow-lg)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (!ttsPlaying) {
+                  playVisiblePageAudio();
+                } else if (ttsPaused) {
+                  resumeSpeech();
+                  setTtsPaused(false);
+                } else {
+                  pauseSpeech();
+                  setTtsPaused(true);
+                }
+              }}
+              aria-label={ttsPlaying && !ttsPaused ? 'Pause audio' : 'Play audio'}
+              className="flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+              style={{ backgroundColor: 'var(--accent)', color: '#FCFBF8' }}
+            >
+              {ttsPlaying && !ttsPaused ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5 translate-x-[0.5px]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                stopPageAudio();
+                setTtsOpen(false);
+              }}
+              aria-label="Stop audio"
+              className="flex h-7 w-7 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
+              style={{ borderColor: 'var(--border)', color: 'var(--ink-soft)' }}
+            >
+              <Square className="h-3 w-3" />
+            </button>
+
+            <div className="mx-0.5 h-4 w-[1px]" style={{ backgroundColor: 'var(--border)' }} />
+
+            <div className="flex items-center gap-0.5">
+              {([0.75, 1, 1.25] as const).map((rate) => (
+                <button
+                  key={rate}
+                  type="button"
+                  onClick={() => {
+                    setTtsRate(rate);
+                    if (ttsPlaying) {
+                      playVisiblePageAudio(rate);
+                    }
+                  }}
+                  aria-label={`Set playback speed to ${rate}x`}
+                  className="rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      ttsRate === rate ? 'var(--surface-subtle)' : 'transparent',
+                    color: ttsRate === rate ? 'var(--ink)' : 'var(--muted)',
+                  }}
+                >
+                  {rate}x
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Focus Mode subtle exit pill */}
+        {focusMode && (
+          <button
+            type="button"
+            onClick={() => setFocusMode(false)}
+            aria-label="Exit focus mode"
+            className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium opacity-70 backdrop-blur-md transition-opacity hover:opacity-100 cursor-pointer"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'color-mix(in srgb, var(--surface) 88%, transparent)',
+              color: 'var(--ink)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <Minimize2 className="h-3.5 w-3.5" />
+            <span>Exit focus</span>
+            <span className="keycap">F</span>
+          </button>
+        )}
+      </main>
+
+      {/* Bottom Pagination Footer (hidden in Focus Mode) */}
+      {!focusMode && chapter && (
+        <footer
+          className="z-20 shrink-0 border-t"
+          style={{
+            borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
+            backgroundColor: 'var(--bg)',
+          }}
+        >
+          <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-2 px-3 text-xs sm:px-6">
+            <button
+              type="button"
+              disabled={!canGoPrevPage}
+              onClick={goPrevPage}
+              aria-label="Previous page"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-opacity hover:opacity-75 disabled:opacity-30 cursor-pointer"
+              style={{ color: 'var(--ink-soft)' }}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span className="hidden sm:inline">Prev</span>
+            </button>
+
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="truncate tabular-nums" style={{ color: 'var(--muted)' }}>
+                {isTwoPage && currentPageEnd > currentPageStart
+                  ? `Pages ${currentPageStart}–${currentPageEnd} of ${totalPages}`
+                  : `Page ${currentPageStart} of ${totalPages}`}{' '}
+                · Chapter {chapter.index + 1} of {totalChapters}
+              </span>
+
+              {chapterVocab.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVocabScope('chapter');
+                    setVocabOpen(true);
+                    setTocOpen(false);
+                    setSettingsOpen(false);
+                    setSearchOpen(false);
+                  }}
+                  className="hidden shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:inline-flex cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Bookmark className="h-3 w-3" />
+                  <span>Review {chapterVocab.length} chapter</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!canGoNextPage}
+              onClick={goNextPage}
+              aria-label="Next page"
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-opacity hover:opacity-75 disabled:opacity-30 cursor-pointer"
+              style={{ color: 'var(--ink-soft)' }}
+            >
+              <span className="hidden sm:inline">Next</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {/* Full-Book Search Drawer */}
+      {searchOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 backdrop-blur-[1px]"
+            style={{ backgroundColor: 'rgba(18, 18, 17, 0.25)' }}
+            onClick={() => setSearchOpen(false)}
+          />
+          <aside
+            role="dialog"
+            aria-label="Search inside book"
+            className="relative z-10 flex h-full w-96 max-w-[90vw] flex-col border-l p-5"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              boxShadow: 'var(--shadow-lg)',
+            }}
+          >
             <div
-              className="editorial-card mt-16 flex flex-col items-start justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center"
-              style={{ borderColor: 'var(--border-strong)' }}
+              className="flex items-center justify-between border-b pb-4"
+              style={{ borderColor: 'var(--border)' }}
             >
               <div>
                 <p
-                  className="text-[10px] font-semibold uppercase tracking-[0.18em]"
+                  className="text-[10px] font-semibold uppercase tracking-[0.2em]"
                   style={{ color: 'var(--accent)' }}
                 >
-                  Chapter Reinforcement
+                  Search in Book
                 </p>
-                <p className="mt-1 font-editorial text-lg font-medium">
-                  {chapterVocab.length}{' '}
-                  {chapterVocab.length === 1 ? 'word saved' : 'words saved'} in this chapter
+                <p className="mt-0.5 truncate font-editorial text-lg font-medium">
+                  {book.title}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setVocabScope('chapter');
-                  setVocabOpen(true);
-                  setTocOpen(false);
-                  setSettingsOpen(false);
-                }}
-                className="inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer"
-                style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
+                aria-label="Close search drawer"
+                onClick={() => setSearchOpen(false)}
+                className="rounded-full p-1.5 hover:opacity-70 cursor-pointer"
+                style={{ color: 'var(--muted)' }}
               >
-                <Bookmark className="h-3.5 w-3.5" />
-                <span>Review chapter words</span>
+                <X className="h-4 w-4" />
               </button>
             </div>
-          )}
 
-          {chapter && !focusMode && (
-            <nav
-              className="mt-12 flex items-center justify-between gap-4 border-t pt-8"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              <button
-                type="button"
-                disabled={chapter.index <= 0}
-                onClick={() => void openChapter(chapter.index - 1, 0)}
-                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium transition-all hover:opacity-80 disabled:opacity-30 cursor-pointer"
+            <div className="relative mt-4">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
+                style={{ color: 'var(--muted)' }}
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSearchQuery(next);
+                  if (next.trim().length < 2) {
+                    setSearchResults([]);
+                    setSearching(false);
+                  }
+                }}
+                placeholder="Find a word or passage…"
+                aria-label="Search query"
+                className="w-full rounded-full border py-2 pl-10 pr-4 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   borderColor: 'var(--border-strong)',
-                  backgroundColor: 'var(--surface)',
+                  backgroundColor: 'var(--bg)',
+                  color: 'var(--ink)',
                 }}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                <span>Previous</span>
-              </button>
+              />
+            </div>
 
-              <span className="font-editorial text-sm italic tabular-nums" style={{ color: 'var(--muted)' }}>
-                {Math.round(overallProgress * 100)}% complete
-              </span>
-
-              <button
-                type="button"
-                disabled={chapter.index >= totalChapters - 1}
-                onClick={() => void openChapter(chapter.index + 1, 0)}
-                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium transition-all hover:opacity-80 disabled:opacity-30 cursor-pointer"
-                style={{
-                  borderColor: 'var(--border-strong)',
-                  backgroundColor: 'var(--surface)',
-                }}
-              >
-                <span>Next</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </nav>
-          )}
+            <div className="mt-4 flex-1 space-y-2.5 overflow-y-auto pr-0.5">
+              {searching ? (
+                <div className="flex items-center justify-center py-10">
+                  <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--muted)' }} />
+                </div>
+              ) : searchQuery.trim().length < 2 ? (
+                <p className="py-10 text-center text-xs" style={{ color: 'var(--muted)' }}>
+                  Type at least 2 characters to search across all chapters.
+                </p>
+              ) : searchResults.length === 0 ? (
+                <p className="py-10 text-center text-sm" style={{ color: 'var(--muted)' }}>
+                  No matches found for “{searchQuery}”.
+                </p>
+              ) : (
+                searchResults.map((hit, idx) => (
+                  <button
+                    key={`${hit.chapterIndex}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      void openChapter(hit.chapterIndex, hit.charRatio, false);
+                    }}
+                    className="w-full rounded-2xl border p-3.5 text-left transition-colors hover:border-[var(--accent)] cursor-pointer"
+                    style={{
+                      borderColor: 'var(--border)',
+                      backgroundColor: 'var(--bg)',
+                    }}
+                  >
+                    <p
+                      className="text-[10px] font-semibold uppercase tracking-[0.14em]"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Ch. {hit.chapterIndex + 1} · {hit.chapterTitle}
+                    </p>
+                    <p
+                      className="mt-1 text-xs leading-relaxed"
+                      style={{ color: 'var(--ink-soft)' }}
+                    >
+                      {renderSnippetHighlight(hit.snippet, hit.matchText)}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
         </div>
-      </main>
+      )}
 
-      {/* Reading Studio Side Drawer (non-overlapping on desktop) */}
+      {/* Reading Studio Side Drawer */}
       {settingsOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
@@ -879,8 +1501,41 @@ export function ReaderView({ bookId }: { bookId: string }) {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto pt-5 space-y-6">
-              {/* Book Language Override (EN->PT / PT->EN) */}
+            <div className="flex-1 space-y-6 overflow-y-auto pt-5">
+              {/* Reading Mode (Kindle vs Open Book) */}
+              <div>
+                <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
+                  Layout Mode
+                </p>
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+                >
+                  {([
+                    { id: 'kindle', label: 'Kindle (1 page)' },
+                    { id: 'book', label: 'Open Book (2)' },
+                  ] as Array<{ id: ReadingMode; label: string }>).map((opt) => {
+                    const active = prefs.reading_mode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updatePrefs({ reading_mode: opt.id })}
+                        className="rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--surface)' : 'transparent',
+                          color: active ? 'var(--ink)' : 'var(--muted)',
+                          boxShadow: active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Book Language Override */}
               <div>
                 <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
                   Book Language &amp; Lookup Direction
@@ -1059,34 +1714,62 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 </div>
               </div>
 
-              {/* Measure */}
-              <div>
-                <div
-                  className="mb-2.5 flex items-center justify-between text-xs"
-                  style={{ color: 'var(--ink-soft)' }}
-                >
-                  <span className="font-medium">Measure</span>
-                  <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
-                    {prefs.column_width}px
+              {/* Column measure (Kindle single-page mode) */}
+              {prefs.reading_mode === 'kindle' && (
+                <div>
+                  <div
+                    className="mb-2.5 flex items-center justify-between text-xs"
+                    style={{ color: 'var(--ink-soft)' }}
+                  >
+                    <span className="font-medium">Measure</span>
+                    <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
+                      {prefs.column_width}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Column width"
+                    min={520}
+                    max={920}
+                    step={20}
+                    value={prefs.column_width}
+                    onChange={(e) => updatePrefs({ column_width: Number(e.target.value) })}
+                    className="editorial-range"
+                  />
+                </div>
+              )}
+
+              {/* Compact keyboard shortcut legend */}
+              <div
+                className="border-t pt-4 text-[11px] space-y-1.5"
+                style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+              >
+                <div className="flex justify-between">
+                  <span>Turn page</span>
+                  <span>
+                    <span className="keycap">←</span> <span className="keycap">→</span>
                   </span>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Column width"
-                  min={520}
-                  max={920}
-                  step={20}
-                  value={prefs.column_width}
-                  onChange={(e) => updatePrefs({ column_width: Number(e.target.value) })}
-                  className="editorial-range"
-                />
+                <div className="flex justify-between">
+                  <span>Prev / Next chapter</span>
+                  <span>
+                    <span className="keycap">[</span> <span className="keycap">]</span>
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Contents / Search / Focus</span>
+                  <span>
+                    <span className="keycap">T</span> <span className="keycap">/</span>{' '}
+                    <span className="keycap">F</span>
+                  </span>
+                </div>
               </div>
             </div>
           </aside>
         </div>
       )}
 
-      {/* TOC Drawer (wraps long chapter titles up to 2 lines) */}
+      {/* TOC Drawer */}
       {tocOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -1138,7 +1821,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
                     type="button"
                     onClick={() => {
                       setTocOpen(false);
-                      void openChapter(item.chapterIndex, 0);
+                      void openChapter(item.chapterIndex, 0, false);
                     }}
                     className="flex w-full items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors cursor-pointer"
                     style={{
@@ -1163,7 +1846,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
         </div>
       )}
 
-      {/* Book Vocabulary Drawer (with chapter filter & non-italic translations) */}
+      {/* Book Vocabulary Drawer */}
       {vocabOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
@@ -1181,10 +1864,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
               boxShadow: 'var(--shadow-lg)',
             }}
           >
-            <div
-              className="border-b px-5 py-5"
-              style={{ borderColor: 'var(--border)' }}
-            >
+            <div className="border-b px-5 py-5" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between">
                 <div>
                   <p
@@ -1238,7 +1918,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
               {visibleDrawerVocab.length === 0 ? (
                 <p
                   className="py-12 text-center text-sm not-italic"
