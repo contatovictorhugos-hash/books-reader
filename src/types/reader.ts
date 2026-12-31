@@ -127,6 +127,7 @@ export interface ContextExplanationResult {
   example: string | null;
   available: boolean;
   provider: string;
+  model?: string;
 }
 
 export interface ParsedEpub {

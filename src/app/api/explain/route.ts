@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase';
+import { parseGeminiModelPool, runWithGeminiPool } from '@/lib/gemini-pool';
 import type { ContextExplanationResult } from '@/types/reader';
 
 export const runtime = 'nodejs';
@@ -101,11 +102,11 @@ function parseAiJson(raw: string): { explanation: string; example: string | null
   return null;
 }
 
-async function callGemini(prompt: string, apiKey: string) {
+async function callGeminiModel(prompt: string, apiKey: string, model: string) {
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -117,15 +118,32 @@ async function callGemini(prompt: string, apiKey: string) {
           responseMimeType: 'application/json',
         },
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     }
   );
-  if (!res.ok) return null;
+  if (!res.ok) {
+    return { ok: false as const, status: res.status, reason: `http_${res.status}` };
+  }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  return text ? parseAiJson(text) : null;
+  const parsed = text ? parseAiJson(text) : null;
+  if (!parsed) {
+    return { ok: false as const, reason: 'empty_response' };
+  }
+  return { ok: true as const, value: parsed };
+}
+
+async function callGeminiPool(prompt: string, apiKey: string) {
+  const models = parseGeminiModelPool(process.env.GEMINI_MODELS);
+  return runWithGeminiPool(
+    models,
+    (model) => callGeminiModel(prompt, apiKey, model),
+    ({ model, status, reason }) => {
+      console.warn(`[explain] Gemini model "${model}" failed:`, { status, reason });
+    }
+  );
 }
 
 async function callOpenAI(prompt: string, apiKey: string) {
@@ -228,8 +246,8 @@ export async function POST(req: NextRequest) {
         available: false,
         provider: 'fallback',
         explanation: translation
-          ? `Neste trecho, “${term}” pode ser entendido como “${translation}”. Para explicações contextuais detalhadas com IA (phrasal verbs, nuances e exemplos extras), configure GEMINI_API_KEY ou OPENAI_API_KEY nas variáveis de ambiente da Vercel.`
-          : 'Configure GEMINI_API_KEY ou OPENAI_API_KEY nas variáveis de ambiente da Vercel para ativar explicações contextuais com IA.',
+          ? `Neste trecho, “${term}” pode ser entendido como “${translation}”. Para explicações contextuais detalhadas com IA (phrasal verbs, nuances e exemplos extras), configure GEMINI_API_KEY (e opcionalmente GEMINI_MODELS) nas variáveis de ambiente da Vercel.`
+          : 'Configure GEMINI_API_KEY (e opcionalmente GEMINI_MODELS) nas variáveis de ambiente da Vercel para ativar explicações contextuais com IA.',
         example: null,
       };
       return NextResponse.json(fallback, {
@@ -240,12 +258,13 @@ export async function POST(req: NextRequest) {
     const prompt = buildPrompt(term, context, bookLanguage, translation);
 
     if (geminiKey) {
-      const hit = await callGemini(prompt, geminiKey);
+      const hit = await callGeminiPool(prompt, geminiKey);
       if (hit) {
         const res: ContextExplanationResult = {
-          ...hit,
+          ...hit.value,
           available: true,
           provider: 'gemini',
+          model: hit.model,
         };
         return NextResponse.json(res, { headers: { 'Cache-Control': 'no-store' } });
       }
