@@ -1,11 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Volume2, Bookmark, BookmarkCheck, X, Loader2 } from 'lucide-react';
+import { Volume2, Bookmark, BookmarkCheck, X, Loader2, Sparkles } from 'lucide-react';
 import { speakEnglish, type SelectedLookup } from '@/lib/selection';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
-import type { BookLanguage, TranslationResult } from '@/types/reader';
+import type {
+  BookLanguage,
+  ContextExplanationResult,
+  TranslationResult,
+} from '@/types/reader';
 
 interface LookupPopoverProps {
   lookup: SelectedLookup;
@@ -38,6 +42,8 @@ export function LookupPopover({
   const [saved, setSaved] = useState(alreadySaved);
   const [speaking, setSpeaking] = useState(false);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
+  const [explanation, setExplanation] = useState<ContextExplanationResult | null>(null);
+  const [explaining, setExplaining] = useState(false);
 
   const isReverse = bookLanguage === 'pt';
   const targetLang: BookLanguage = isReverse ? 'en' : 'pt';
@@ -104,6 +110,38 @@ export function LookupPopover({
     setSpeaking(true);
     speakEnglish(englishToSpeak);
     setTimeout(() => setSpeaking(false), 900);
+  };
+
+  const handleExplain = async () => {
+    if (!result || !accessToken || explaining) return;
+    setExplaining(true);
+    try {
+      const res = await fetch('/api/explain', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          term: result.term,
+          context: lookup.contextSentence,
+          bookLanguage,
+          translation: result.translatedText ?? result.translationPt,
+        }),
+      });
+      if (!res.ok) throw new Error('Explain unavailable');
+      const data = (await res.json()) as ContextExplanationResult;
+      setExplanation(data);
+    } catch {
+      setExplanation({
+        available: false,
+        provider: 'fallback',
+        explanation: 'Could not load contextual explanation right now.',
+        example: null,
+      });
+    } finally {
+      setExplaining(false);
+    }
   };
 
   const handleSave = async () => {
@@ -400,6 +438,67 @@ export function LookupPopover({
                     “{lookup.contextSentence}”
                   </p>
                 </div>
+              )}
+
+              {/* Contextual AI Explanation */}
+              {explanation ? (
+                <div
+                  className="rounded-xl border px-3 py-2.5 space-y-1.5"
+                  style={{
+                    borderColor: explanation.available
+                      ? 'color-mix(in srgb, var(--accent) 35%, var(--border))'
+                      : 'var(--border)',
+                    backgroundColor: explanation.available
+                      ? 'var(--accent-soft)'
+                      : 'var(--surface-subtle)',
+                  }}
+                >
+                  <p
+                    className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
+                    style={{ color: explanation.available ? 'var(--accent)' : 'var(--muted)' }}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>
+                      {explanation.available ? 'In context' : 'Context note'}
+                    </span>
+                  </p>
+                  <p
+                    className="text-[12.5px] not-italic leading-relaxed"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {explanation.explanation}
+                  </p>
+                  {explanation.example && (
+                    <p
+                      className="border-t pt-1.5 text-[12px] not-italic leading-snug"
+                      style={{
+                        borderColor: 'color-mix(in srgb, var(--accent) 20%, var(--border))',
+                        color: 'var(--ink-soft)',
+                      }}
+                    >
+                      Ex: {explanation.example}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleExplain()}
+                  disabled={explaining}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-medium transition-colors hover:border-[var(--accent)] disabled:opacity-60 cursor-pointer"
+                  style={{
+                    borderColor: 'var(--border)',
+                    backgroundColor: 'var(--bg)',
+                    color: 'var(--ink-soft)',
+                  }}
+                >
+                  {explaining ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+                  )}
+                  <span>{explaining ? 'Explaining…' : 'Explain in context'}</span>
+                </button>
               )}
 
               <div className="flex items-center justify-between pt-1">
