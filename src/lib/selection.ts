@@ -174,6 +174,41 @@ export function extractLookupFromMouseUp(
   };
 }
 
+export function extractVisiblePageText(
+  article: HTMLElement,
+  viewport: HTMLElement
+): string {
+  const vp = viewport.getBoundingClientRect();
+  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+
+  let current = walker.nextNode();
+  while (current) {
+    const text = current.nodeValue?.trim();
+    if (text) {
+      const range = document.createRange();
+      range.selectNodeContents(current);
+      const rects = range.getClientRects();
+      let visible = false;
+      for (const r of Array.from(rects)) {
+        if (r.width === 0 || r.height === 0) continue;
+        const horizOverlap = r.right > vp.left + 4 && r.left < vp.right - 4;
+        const vertOverlap = r.bottom > vp.top + 4 && r.top < vp.bottom - 4;
+        if (horizOverlap && vertOverlap) {
+          visible = true;
+          break;
+        }
+      }
+      if (visible) {
+        parts.push(current.nodeValue ?? '');
+      }
+    }
+    current = walker.nextNode();
+  }
+
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 export function speakEnglish(text: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
@@ -193,4 +228,64 @@ export function speakEnglish(text: string): void {
   }
 
   window.speechSynthesis.speak(utterance);
+}
+
+export function speakPageText(
+  text: string,
+  options: {
+    lang: 'en' | 'pt';
+    rate: number;
+    onEnd?: () => void;
+    onError?: () => void;
+  }
+): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    options.onError?.();
+    return;
+  }
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) {
+    options.onEnd?.();
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(clean);
+  const targetLang = options.lang === 'pt' ? 'pt-BR' : 'en-US';
+  utterance.lang = targetLang;
+  utterance.rate = options.rate;
+
+  const voices = window.speechSynthesis.getVoices();
+  const prefix = options.lang === 'pt' ? 'pt' : 'en';
+  const preferred =
+    voices.find(
+      (v) => v.lang === targetLang && /natural|samantha|google|aria|luciana|alex/i.test(v.name)
+    ) ??
+    voices.find((v) => v.lang === targetLang) ??
+    voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+
+  if (preferred) {
+    utterance.voice = preferred;
+  }
+
+  utterance.onend = () => options.onEnd?.();
+  utterance.onerror = () => options.onError?.();
+
+  window.speechSynthesis.speak(utterance);
+}
+
+export function pauseSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.pause();
+}
+
+export function resumeSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.resume();
+}
+
+export function stopSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
 }

@@ -1,6 +1,12 @@
 import JSZip from 'jszip';
 import DOMPurify from 'dompurify';
-import type { BookLanguage, LoadedChapter, ParsedEpub, TocItem } from '@/types/reader';
+import type {
+  BookLanguage,
+  BookSearchResult,
+  LoadedChapter,
+  ParsedEpub,
+  TocItem,
+} from '@/types/reader';
 
 const PT_STOPWORDS = new Set([
   'de', 'que', 'nao', 'não', 'para', 'com', 'uma', 'por', 'mais', 'como',
@@ -486,6 +492,7 @@ export class EpubReaderEngine {
   public author: string;
   private hrefToIndex: Map<string, number>;
   private objectUrls: string[] = [];
+  private plainTextCache: Map<number, string> = new Map();
 
   private constructor(pkg: ParsedPackage) {
     this.zip = pkg.zip;
@@ -511,6 +518,65 @@ export class EpubReaderEngine {
   getChapterTitle(index: number): string {
     const match = this.toc.find((t) => t.chapterIndex === index);
     return match?.label ?? `Chapter ${index + 1}`;
+  }
+
+  private async getChapterPlainText(index: number): Promise<string> {
+    const cached = this.plainTextCache.get(index);
+    if (cached !== undefined) return cached;
+
+    const item = this.spine[index];
+    if (!item) return '';
+    const file = getZipFile(this.zip, item.href);
+    if (!file) return '';
+
+    const rawHtml = await file.async('text');
+    const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+    // Remove script/style noise
+    doc.querySelectorAll('script, style').forEach((el) => el.remove());
+    const text = (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    this.plainTextCache.set(index, text);
+    return text;
+  }
+
+  async searchBook(query: string, maxResults = 60): Promise<BookSearchResult[]> {
+    const cleaned = query.replace(/\s+/g, ' ').trim();
+    if (cleaned.length < 2) return [];
+
+    const needle = cleaned.toLowerCase();
+    const results: BookSearchResult[] = [];
+
+    for (let i = 0; i < this.spine.length; i++) {
+      const text = await this.getChapterPlainText(i);
+      if (!text) continue;
+      const lower = text.toLowerCase();
+      const chapterTitle = this.getChapterTitle(i);
+
+      let fromIdx = 0;
+      while (results.length < maxResults) {
+        const hitIdx = lower.indexOf(needle, fromIdx);
+        if (hitIdx === -1) break;
+
+        const start = Math.max(0, hitIdx - 48);
+        const end = Math.min(text.length, hitIdx + cleaned.length + 72);
+        const prefix = start > 0 ? '…' : '';
+        const suffix = end < text.length ? '…' : '';
+        const snippet = `${prefix}${text.slice(start, end).trim()}${suffix}`;
+
+        results.push({
+          chapterIndex: i,
+          chapterTitle,
+          snippet,
+          matchText: text.slice(hitIdx, hitIdx + cleaned.length),
+          charRatio: hitIdx / Math.max(1, text.length),
+        });
+
+        fromIdx = hitIdx + Math.max(1, cleaned.length);
+      }
+
+      if (results.length >= maxResults) break;
+    }
+
+    return results;
   }
 
   resolveHrefToChapterIndex(currentHref: string, targetHref: string): number | null {
