@@ -34,10 +34,14 @@ import { EpubReaderEngine } from '@/lib/epub';
 import {
   extractLookupFromMouseUp,
   extractVisiblePageText,
+  formatVoiceLabel,
+  getRankedVoices,
+  getSavedVoiceUri,
   pauseSpeech,
-  resumeSpeech,
+  saveVoiceUri,
   speakEnglish,
-  speakPageText,
+  splitIntoSpeechChunks,
+  startSpeechChunkSession,
   stopSpeech,
   type SelectedLookup,
 } from '@/lib/selection';
@@ -219,6 +223,12 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [ttsPlaying, setTtsPlaying] = useState(false);
   const [ttsPaused, setTtsPaused] = useState(false);
   const [ttsRate, setTtsRate] = useState<0.75 | 1 | 1.25>(1);
+  const [ttsVoices, setTtsVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [ttsVoiceUri, setTtsVoiceUri] = useState<string>('');
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const [ttsChunkProgress, setTtsChunkProgress] = useState({ current: 0, total: 0 });
+  const ttsChunksRef = useRef<string[]>([]);
+  const ttsChunkIndexRef = useRef(0);
 
   // Finish prompt & review modal state
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -332,29 +342,69 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
   const stopPageAudio = useCallback(() => {
     stopSpeech();
+    ttsChunksRef.current = [];
+    ttsChunkIndexRef.current = 0;
     setTtsPlaying(false);
     setTtsPaused(false);
+    setVoiceMenuOpen(false);
+    setTtsChunkProgress({ current: 0, total: 0 });
   }, []);
 
-  const playVisiblePageAudio = useCallback(
-    (rateOverride?: 0.75 | 1 | 1.25) => {
-      const article = articleRef.current;
-      const vp = article?.parentElement;
-      if (!article || !vp) return;
+  // Load ranked browser voices asynchronously (handles Chrome/Safari voiceschanged)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const refreshVoices = () => {
+      const ranked = getRankedVoices(bookLang);
+      setTtsVoices(ranked);
+      const saved = getSavedVoiceUri(bookLang);
+      if (saved && ranked.some((v) => v.voiceURI === saved)) {
+        setTtsVoiceUri(saved);
+      } else if (ranked.length > 0) {
+        setTtsVoiceUri(ranked[0].voiceURI);
+      } else {
+        setTtsVoiceUri('');
+      }
+    };
+    refreshVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', refreshVoices);
+    };
+  }, [bookLang]);
 
-      const text = extractVisiblePageText(article, vp);
-      if (!text) return;
-
+  const startChunkPlayback = useCallback(
+    (
+      chunks: string[],
+      startIndex: number,
+      rate: 0.75 | 1 | 1.25,
+      voiceUriOverride?: string
+    ) => {
+      if (chunks.length === 0) return;
+      ttsChunksRef.current = chunks;
+      ttsChunkIndexRef.current = Math.max(0, Math.min(startIndex, chunks.length - 1));
       setTtsOpen(true);
       setTtsPlaying(true);
       setTtsPaused(false);
+      setTtsChunkProgress({
+        current: ttsChunkIndexRef.current + 1,
+        total: chunks.length,
+      });
 
-      speakPageText(text, {
+      startSpeechChunkSession({
+        chunks,
+        startIndex: ttsChunkIndexRef.current,
         lang: bookLang,
-        rate: rateOverride ?? ttsRate,
-        onEnd: () => {
+        rate,
+        voiceUri: voiceUriOverride ?? ttsVoiceUri,
+        onChunkStart: (idx) => {
+          ttsChunkIndexRef.current = idx;
+          setTtsChunkProgress({ current: idx + 1, total: chunks.length });
+        },
+        onComplete: () => {
+          ttsChunkIndexRef.current = 0;
           setTtsPlaying(false);
           setTtsPaused(false);
+          setTtsChunkProgress({ current: 0, total: chunks.length });
         },
         onError: () => {
           setTtsPlaying(false);
@@ -362,8 +412,84 @@ export function ReaderView({ bookId }: { bookId: string }) {
         },
       });
     },
-    [bookLang, ttsRate]
+    [bookLang, ttsVoiceUri]
   );
+
+  const playVisiblePageAudio = useCallback(
+    (rateOverride?: 0.75 | 1 | 1.25, voiceUriOverride?: string) => {
+      const article = articleRef.current;
+      const vp = article?.parentElement;
+      if (!article || !vp) return;
+
+      const text = extractVisiblePageText(article, vp);
+      const chunks = splitIntoSpeechChunks(text);
+      if (chunks.length === 0) return;
+
+      startChunkPlayback(chunks, 0, rateOverride ?? ttsRate, voiceUriOverride);
+    },
+    [startChunkPlayback, ttsRate]
+  );
+
+  const handleRateChange = useCallback(
+    (nextRate: 0.75 | 1 | 1.25) => {
+      setTtsRate(nextRate);
+      // If actively speaking (not paused), seamlessly restart from the CURRENT sentence at the new speed.
+      if (ttsPlaying && !ttsPaused && ttsChunksRef.current.length > 0) {
+        startChunkPlayback(
+          ttsChunksRef.current,
+          ttsChunkIndexRef.current,
+          nextRate
+        );
+      }
+      // If paused or stopped, keep paused/stopped state intact — next Play/Resume uses nextRate.
+    },
+    [ttsPlaying, ttsPaused, startChunkPlayback]
+  );
+
+  const handleVoiceChange = useCallback(
+    (nextUri: string) => {
+      setTtsVoiceUri(nextUri);
+      saveVoiceUri(bookLang, nextUri);
+      setVoiceMenuOpen(false);
+      if (ttsPlaying && !ttsPaused && ttsChunksRef.current.length > 0) {
+        startChunkPlayback(
+          ttsChunksRef.current,
+          ttsChunkIndexRef.current,
+          ttsRate,
+          nextUri
+        );
+      }
+    },
+    [bookLang, ttsPlaying, ttsPaused, ttsRate, startChunkPlayback]
+  );
+
+  const handleTogglePlayPause = useCallback(() => {
+    if (!ttsPlaying) {
+      // Resume from the last stopped sentence on the current page if available
+      if (ttsChunksRef.current.length > 0 && ttsChunkIndexRef.current > 0) {
+        startChunkPlayback(
+          ttsChunksRef.current,
+          ttsChunkIndexRef.current,
+          ttsRate
+        );
+      } else {
+        playVisiblePageAudio();
+      }
+      return;
+    }
+
+    if (ttsPaused) {
+      // If user changed speed or voice while paused, restart at current sentence so new settings take effect.
+      startChunkPlayback(
+        ttsChunksRef.current,
+        ttsChunkIndexRef.current,
+        ttsRate
+      );
+    } else {
+      pauseSpeech();
+      setTtsPaused(true);
+    }
+  }, [ttsPlaying, ttsPaused, ttsRate, startChunkPlayback, playVisiblePageAudio]);
 
   useEffect(() => {
     return () => {
@@ -1262,28 +1388,18 @@ export function ReaderView({ bookId }: { bookId: string }) {
           <div
             role="region"
             aria-label="Audio playback controls"
-            className="animate-popover-in absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 backdrop-blur-md"
+            className="animate-popover-in absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1.5 backdrop-blur-md sm:gap-2"
             style={{
               borderColor: 'var(--border-strong)',
-              backgroundColor: 'color-mix(in srgb, var(--surface) 94%, transparent)',
+              backgroundColor: 'color-mix(in srgb, var(--surface) 96%, transparent)',
               boxShadow: 'var(--shadow-lg)',
             }}
           >
             <button
               type="button"
-              onClick={() => {
-                if (!ttsPlaying) {
-                  playVisiblePageAudio();
-                } else if (ttsPaused) {
-                  resumeSpeech();
-                  setTtsPaused(false);
-                } else {
-                  pauseSpeech();
-                  setTtsPaused(true);
-                }
-              }}
+              onClick={handleTogglePlayPause}
               aria-label={ttsPlaying && !ttsPaused ? 'Pause audio' : 'Play audio'}
-              className="flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full cursor-pointer"
               style={{ backgroundColor: 'var(--accent)', color: '#FCFBF8' }}
             >
               {ttsPlaying && !ttsPaused ? (
@@ -1300,25 +1416,30 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 setTtsOpen(false);
               }}
               aria-label="Stop audio"
-              className="flex h-7 w-7 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
               style={{ borderColor: 'var(--border)', color: 'var(--ink-soft)' }}
             >
               <Square className="h-3 w-3" />
             </button>
 
-            <div className="mx-0.5 h-4 w-[1px]" style={{ backgroundColor: 'var(--border)' }} />
+            {ttsChunkProgress.total > 1 && (
+              <span
+                className="hidden text-[10px] font-medium tabular-nums sm:inline"
+                style={{ color: 'var(--muted)' }}
+              >
+                {ttsChunkProgress.current}/{ttsChunkProgress.total}
+              </span>
+            )}
 
-            <div className="flex items-center gap-0.5">
+            <div className="mx-0.5 h-4 w-[1px] shrink-0" style={{ backgroundColor: 'var(--border)' }} />
+
+            <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Playback speed">
               {([0.75, 1, 1.25] as const).map((rate) => (
                 <button
                   key={rate}
                   type="button"
-                  onClick={() => {
-                    setTtsRate(rate);
-                    if (ttsPlaying) {
-                      playVisiblePageAudio(rate);
-                    }
-                  }}
+                  aria-pressed={ttsRate === rate}
+                  onClick={() => handleRateChange(rate)}
                   aria-label={`Set playback speed to ${rate}x`}
                   className="rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums cursor-pointer"
                   style={{
@@ -1331,6 +1452,83 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 </button>
               ))}
             </div>
+
+            {ttsVoices.length > 0 && (
+              <>
+                <div className="mx-0.5 h-4 w-[1px] shrink-0" style={{ backgroundColor: 'var(--border)' }} />
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={voiceMenuOpen}
+                    onClick={() => setVoiceMenuOpen((v) => !v)}
+                    aria-label="Choose reading voice"
+                    title="Choose reading voice"
+                    className="max-w-[96px] truncate rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:border-[var(--accent)] cursor-pointer sm:max-w-[130px]"
+                    style={{
+                      borderColor: voiceMenuOpen ? 'var(--accent)' : 'var(--border)',
+                      backgroundColor: 'var(--bg)',
+                      color: 'var(--ink-soft)',
+                    }}
+                  >
+                    {(() => {
+                      const activeVoice = ttsVoices.find((v) => v.voiceURI === ttsVoiceUri);
+                      return activeVoice ? formatVoiceLabel(activeVoice) : 'Voice';
+                    })()}
+                  </button>
+
+                  {voiceMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Available voices"
+                      className="animate-popover-in absolute bottom-9 right-0 z-30 max-h-60 w-64 overflow-y-auto rounded-2xl border p-1.5"
+                      style={{
+                        borderColor: 'var(--border-strong)',
+                        backgroundColor: 'var(--surface)',
+                        boxShadow: 'var(--shadow-lg)',
+                      }}
+                    >
+                      <p
+                        className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.16em]"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        Browser voices ({bookLang.toUpperCase()})
+                      </p>
+                      {ttsVoices.slice(0, 14).map((voice) => {
+                        const selected = voice.voiceURI === ttsVoiceUri;
+                        return (
+                          <button
+                            key={voice.voiceURI}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => handleVoiceChange(voice.voiceURI)}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
+                              color: selected ? 'var(--accent)' : 'var(--ink)',
+                            }}
+                          >
+                            <span className="truncate font-medium">
+                              {formatVoiceLabel(voice)}
+                            </span>
+                            <span className="shrink-0 text-[10px] opacity-65">
+                              {voice.lang}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <p
+                        className="mt-1 border-t px-2.5 pb-1 pt-2 text-[10px] leading-snug"
+                        style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                      >
+                        Tip: Microsoft Edge offers free Natural voices; on macOS, download Enhanced/Premium voices in Accessibility → Spoken Content.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 

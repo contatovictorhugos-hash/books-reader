@@ -209,6 +209,100 @@ export function extractVisiblePageText(
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
+// ---------- High-quality voice discovery & ranking ----------
+
+const VOICE_PREF_KEY = 'index-tts-voice-uri';
+
+export function getSavedVoiceUri(lang: 'en' | 'pt'): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(`${VOICE_PREF_KEY}:${lang}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveVoiceUri(lang: 'en' | 'pt', voiceUri: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!voiceUri) {
+      window.localStorage.removeItem(`${VOICE_PREF_KEY}:${lang}`);
+    } else {
+      window.localStorage.setItem(`${VOICE_PREF_KEY}:${lang}`, voiceUri);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function scoreVoice(voice: SpeechSynthesisVoice, lang: 'en' | 'pt'): number {
+  const vLang = voice.lang.toLowerCase();
+  const targetFull = lang === 'pt' ? 'pt-br' : 'en-us';
+  const name = voice.name;
+  let score = 0;
+
+  // Language match
+  if (vLang === targetFull) score += 40;
+  else if (vLang.startsWith(lang === 'pt' ? 'pt' : 'en')) score += 25;
+  else return -1;
+
+  // Penalize classic novelty/robotic voices
+  if (/espeak|albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|pipe|superstar|trinoids|whisper|wobble|zarvox|fred|ralph|junior|kathy|princess/i.test(name)) {
+    score -= 100;
+  }
+
+  // Strongly prefer Neural / Natural / Premium / Enhanced voices
+  if (/online \(natural\)|neural/i.test(name)) score += 90;
+  if (/premium/i.test(name)) score += 80;
+  if (/enhanced/i.test(name)) score += 65;
+  if (/natural/i.test(name)) score += 60;
+  if (/siri/i.test(name)) score += 55;
+  if (/google us english|google uk english|google português/i.test(name)) score += 50;
+  if (/(ava|zoe|allison|evan|nathan|nicky|aria|jenny|guy|andrew|emma|brian|sonia|ryan|daniel|karen|moira|tessa|serena|oliver|luciana|fernanda|francisca|antonio)/i.test(name)) {
+    score += 30;
+  }
+  if (/samantha/i.test(name)) score += 18;
+  if (/compact/i.test(name)) score -= 20;
+
+  // Slight tie-breaker toward remote cloud voices (often neural in Chrome/Edge)
+  if (!voice.localService) score += 12;
+
+  return score;
+}
+
+export function getRankedVoices(lang: 'en' | 'pt'): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  const all = window.speechSynthesis.getVoices();
+  return all
+    .map((voice) => ({ voice, score: scoreVoice(voice, lang) }))
+    .filter((item) => item.score >= 0)
+    .sort((a, b) => b.score - a.score || a.voice.name.localeCompare(b.voice.name))
+    .map((item) => item.voice);
+}
+
+export function pickBestVoice(
+  lang: 'en' | 'pt',
+  preferredUri?: string
+): SpeechSynthesisVoice | null {
+  const ranked = getRankedVoices(lang);
+  if (ranked.length === 0) return null;
+  const saved = preferredUri ?? getSavedVoiceUri(lang);
+  if (saved) {
+    const match = ranked.find((v) => v.voiceURI === saved);
+    if (match) return match;
+  }
+  return ranked[0];
+}
+
+export function formatVoiceLabel(voice: SpeechSynthesisVoice): string {
+  return voice.name
+    .replace(/^Microsoft\s+/i, '')
+    .replace(/\s+Online\s+\(Natural\)/i, ' · Natural')
+    .replace(/\s+-\s+English\s+\([^)]+\)/i, '')
+    .replace(/\s+-\s+Portuguese\s+\([^)]+\)/i, '')
+    .trim();
+}
+
 export function speakEnglish(text: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
@@ -217,62 +311,123 @@ export function speakEnglish(text: string): void {
   utterance.lang = 'en-US';
   utterance.rate = 0.94;
 
-  const voices = window.speechSynthesis.getVoices();
-  const preferred =
-    voices.find((v) => v.lang === 'en-US' && /natural|samantha|google|aria|alex/i.test(v.name)) ??
-    voices.find((v) => v.lang === 'en-US') ??
-    voices.find((v) => v.lang.startsWith('en'));
-
+  const preferred = pickBestVoice('en');
   if (preferred) {
     utterance.voice = preferred;
+    utterance.lang = preferred.lang;
   }
 
   window.speechSynthesis.speak(utterance);
 }
 
-export function speakPageText(
-  text: string,
-  options: {
-    lang: 'en' | 'pt';
-    rate: number;
-    onEnd?: () => void;
-    onError?: () => void;
+// ---------- Sentence-chunked TTS session manager ----------
+
+export function splitIntoSpeechChunks(text: string): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+
+  // Split by sentence terminators while keeping reasonable length for Chrome stability
+  const rawSentences = clean
+    .split(/(?<=[.!?…]["”’')\]]*)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const sentence of rawSentences) {
+    if (sentence.length <= 220) {
+      chunks.push(sentence);
+      continue;
+    }
+    // Split overly long sentences at commas/semicolons/em-dashes
+    const parts = sentence.split(/(?<=[;:,—–])\s+/).map((p) => p.trim()).filter(Boolean);
+    let buffer = '';
+    for (const part of parts) {
+      if (buffer && buffer.length + part.length + 1 > 220) {
+        chunks.push(buffer);
+        buffer = part;
+      } else {
+        buffer = buffer ? `${buffer} ${part}` : part;
+      }
+    }
+    if (buffer) chunks.push(buffer);
   }
-): void {
+  return chunks.length > 0 ? chunks : [clean];
+}
+
+let activeSessionId = 0;
+
+export function cancelSpeechSession(): void {
+  activeSessionId += 1;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+export function startSpeechChunkSession(options: {
+  chunks: string[];
+  startIndex: number;
+  lang: 'en' | 'pt';
+  rate: number;
+  voiceUri?: string;
+  onChunkStart?: (index: number) => void;
+  onComplete?: () => void;
+  onError?: () => void;
+}): number {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     options.onError?.();
-    return;
-  }
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) {
-    options.onEnd?.();
-    return;
+    return activeSessionId;
   }
 
+  const sessionId = ++activeSessionId;
   window.speechSynthesis.cancel();
 
-  const utterance = new SpeechSynthesisUtterance(clean);
-  const targetLang = options.lang === 'pt' ? 'pt-BR' : 'en-US';
-  utterance.lang = targetLang;
-  utterance.rate = options.rate;
+  const { chunks, lang, rate, voiceUri } = options;
+  let idx = Math.max(0, Math.min(options.startIndex, chunks.length));
 
-  const voices = window.speechSynthesis.getVoices();
-  const prefix = options.lang === 'pt' ? 'pt' : 'en';
-  const preferred =
-    voices.find(
-      (v) => v.lang === targetLang && /natural|samantha|google|aria|luciana|alex/i.test(v.name)
-    ) ??
-    voices.find((v) => v.lang === targetLang) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-
-  if (preferred) {
-    utterance.voice = preferred;
+  if (idx >= chunks.length) {
+    options.onComplete?.();
+    return sessionId;
   }
 
-  utterance.onend = () => options.onEnd?.();
-  utterance.onerror = () => options.onError?.();
+  const preferred = pickBestVoice(lang, voiceUri);
+  const fallbackLang = lang === 'pt' ? 'pt-BR' : 'en-US';
 
-  window.speechSynthesis.speak(utterance);
+  const speakNext = () => {
+    if (sessionId !== activeSessionId) return;
+    if (idx >= chunks.length) {
+      options.onComplete?.();
+      return;
+    }
+
+    const currentIdx = idx;
+    const utterance = new SpeechSynthesisUtterance(chunks[currentIdx]);
+    utterance.lang = preferred?.lang ?? fallbackLang;
+    utterance.rate = rate;
+    if (preferred) {
+      utterance.voice = preferred;
+    }
+
+    options.onChunkStart?.(currentIdx);
+
+    utterance.onend = () => {
+      if (sessionId !== activeSessionId) return;
+      idx = currentIdx + 1;
+      speakNext();
+    };
+
+    utterance.onerror = (ev) => {
+      // Canceled/interrupted errors occur normally on pause/stop/rate-change; never clobber UI state.
+      if (sessionId !== activeSessionId) return;
+      if (ev.error === 'canceled' || ev.error === 'interrupted') return;
+      options.onError?.();
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // Short micro-delay lets Chrome/Safari finish flushing cancel() cleanly before queuing the new utterance
+  setTimeout(speakNext, 35);
+  return sessionId;
 }
 
 export function pauseSpeech(): void {
@@ -286,6 +441,5 @@ export function resumeSpeech(): void {
 }
 
 export function stopSpeech(): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  window.speechSynthesis.cancel();
+  cancelSpeechSession();
 }
