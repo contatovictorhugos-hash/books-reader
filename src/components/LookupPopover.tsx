@@ -17,6 +17,45 @@ interface LookupPopoverProps {
   alreadySaved?: boolean;
 }
 
+interface DictEntry {
+  phonetic?: string;
+  phonetics?: Array<{ text?: string }>;
+  meanings?: Array<{
+    partOfSpeech?: string;
+    definitions?: Array<{ definition?: string; example?: string }>;
+  }>;
+}
+
+async function fetchClientEnglishDictionary(word: string): Promise<{
+  definitionEn: string | null;
+  phonetic: string | null;
+  partOfSpeech: string | null;
+} | null> {
+  try {
+    const clean = word.replace(/[’']/g, "'").toLowerCase();
+    const res = await fetch(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`
+    );
+    if (!res.ok) return null;
+    const entries = (await res.json()) as DictEntry[];
+    const first = Array.isArray(entries) ? entries[0] : undefined;
+    if (!first) return null;
+
+    const phonetic =
+      first.phonetic ??
+      first.phonetics?.find((p) => p.text && p.text.trim())?.text ??
+      null;
+    const meaning = first.meanings?.[0];
+    const partOfSpeech = meaning?.partOfSpeech ?? null;
+    const definitionEn = meaning?.definitions?.[0]?.definition ?? null;
+
+    if (!definitionEn && !phonetic) return null;
+    return { definitionEn, phonetic, partOfSpeech };
+  } catch {
+    return null;
+  }
+}
+
 export function LookupPopover({
   lookup,
   bookId,
@@ -32,6 +71,7 @@ export function LookupPopover({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(alreadySaved);
+  const [speaking, setSpeaking] = useState(false);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,8 +90,23 @@ export function LookupPopover({
           throw new Error(data.error ?? 'Could not translate selection.');
         }
 
+        let enriched: TranslationResult = data;
+
+        // Client-side CORS fallback for English definitions when serverless host skips/times out
+        if (!data.isPhrase && (!data.definitionEn || !data.phonetic)) {
+          const dict = await fetchClientEnglishDictionary(data.term);
+          if (dict) {
+            enriched = {
+              ...data,
+              definitionEn: data.definitionEn ?? dict.definitionEn,
+              phonetic: data.phonetic ?? dict.phonetic,
+              partOfSpeech: data.partOfSpeech ?? dict.partOfSpeech,
+            };
+          }
+        }
+
         if (active) {
-          setResult(data);
+          setResult(enriched);
           setError(null);
         }
       } catch (err) {
@@ -73,7 +128,11 @@ export function LookupPopover({
     };
   }, [lookup.text]);
 
-  const isLoading = loading || fetchedFor !== lookup.text;
+  const handlePronounce = () => {
+    setSpeaking(true);
+    speakEnglish(lookup.text);
+    setTimeout(() => setSpeaking(false), 900);
+  };
 
   const handleSave = async () => {
     if (!result || saving) return;
@@ -130,11 +189,14 @@ export function LookupPopover({
     }
   };
 
-  // Compute desktop floating position anchored near selection rect
-  const popoverWidth = 340;
+  const isLoading = loading || fetchedFor !== lookup.text;
+
+  // Desktop floating anchor positioning
+  const popoverWidth = 360;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
-  const placeAbove = lookup.rect.bottom + 260 > vh && lookup.rect.top > 260;
+  const isDesktop = vw >= 640;
+  const placeAbove = lookup.rect.bottom + 300 > vh && lookup.rect.top > 280;
 
   const desktopLeft = Math.max(
     16,
@@ -142,14 +204,13 @@ export function LookupPopover({
   );
   const desktopTop = placeAbove
     ? Math.max(16, lookup.rect.top - 12)
-    : Math.min(vh - 20, lookup.rect.bottom + 10);
+    : Math.min(vh - 20, lookup.rect.bottom + 12);
 
   return (
     <>
-      {/* Subtle backdrop for mobile */}
       <div
-        className="fixed inset-0 z-40 sm:hidden"
-        style={{ backgroundColor: 'rgba(0, 0, 0, 0.28)' }}
+        className="fixed inset-0 z-40 backdrop-blur-[2px] sm:hidden"
+        style={{ backgroundColor: 'rgba(18, 18, 17, 0.35)' }}
         onClick={onClose}
       />
 
@@ -157,12 +218,14 @@ export function LookupPopover({
         data-lookup-popover="true"
         role="dialog"
         aria-label={`Lookup ${lookup.text}`}
-        className="fixed z-50 w-full bottom-0 left-0 right-0 rounded-t-2xl border p-5 sm:w-[340px] sm:bottom-auto sm:right-auto sm:rounded-2xl"
+        className={`fixed z-50 w-full bottom-0 left-0 right-0 rounded-t-3xl border p-6 sm:w-[360px] sm:bottom-auto sm:right-auto sm:rounded-2xl sm:p-5 ${
+          isDesktop && placeAbove ? 'animate-popover-in-above' : 'animate-popover-in'
+        }`}
         style={{
-          borderColor: 'var(--border)',
+          borderColor: 'var(--border-strong)',
           backgroundColor: 'var(--surface)',
           boxShadow: 'var(--shadow-lg)',
-          ...(vw >= 640
+          ...(isDesktop
             ? {
                 left: `${desktopLeft}px`,
                 top: `${desktopTop}px`,
@@ -171,30 +234,59 @@ export function LookupPopover({
             : {}),
         }}
       >
+        {/* Mobile grab handle */}
+        <div
+          className="mx-auto mb-4 h-1 w-10 rounded-full sm:hidden"
+          style={{ backgroundColor: 'var(--border-strong)' }}
+        />
+
+        {/* Term header */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-editorial text-xl font-medium leading-tight break-words">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h3 className="font-editorial text-[24px] font-medium leading-tight tracking-[-0.015em] break-words">
                 {lookup.text}
               </h3>
               <button
                 type="button"
-                onClick={() => speakEnglish(lookup.text)}
+                onClick={handlePronounce}
                 aria-label="Pronounce in English"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--surface-subtle)',
-                  color: 'var(--ink)',
-                }}
                 title="Pronounce (English)"
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all cursor-pointer ${
+                  speaking ? 'scale-105' : 'hover:opacity-80'
+                }`}
+                style={{
+                  borderColor: speaking ? 'var(--accent)' : 'var(--border)',
+                  backgroundColor: speaking ? 'var(--accent-soft)' : 'var(--bg)',
+                  color: speaking ? 'var(--accent)' : 'var(--ink)',
+                }}
               >
-                <Volume2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+                <Volume2 className="h-3.5 w-3.5" strokeWidth={1.85} />
               </button>
             </div>
+
             {(result?.phonetic || result?.partOfSpeech) && (
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                {[result.phonetic, result.partOfSpeech].filter(Boolean).join(' · ')}
-              </p>
+              <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                {result.phonetic && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 font-mono text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--surface-subtle)',
+                      color: 'var(--ink-soft)',
+                    }}
+                  >
+                    {result.phonetic}
+                  </span>
+                )}
+                {result.partOfSpeech && (
+                  <span
+                    className="font-editorial text-xs italic"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    {result.partOfSpeech}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
@@ -202,18 +294,19 @@ export function LookupPopover({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-full p-1 transition-colors hover:opacity-70 cursor-pointer"
+            className="rounded-full p-1.5 transition-colors hover:opacity-75 cursor-pointer"
             style={{ color: 'var(--muted)' }}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-4 min-h-[56px]">
+        {/* Body */}
+        <div className="mt-4 min-h-[60px]">
           {isLoading ? (
-            <div className="space-y-2.5 animate-pulse">
+            <div className="space-y-3 py-1 animate-pulse">
               <div
-                className="h-5 w-2/3 rounded"
+                className="h-6 w-2/3 rounded-md"
                 style={{ backgroundColor: 'var(--surface-subtle)' }}
               />
               <div
@@ -230,51 +323,71 @@ export function LookupPopover({
               {error}
             </p>
           ) : result ? (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div>
                 <p
-                  className="text-[10px] font-medium uppercase tracking-widest"
+                  className="text-[10px] font-semibold uppercase tracking-[0.18em]"
                   style={{ color: 'var(--muted)' }}
                 >
                   Português
                 </p>
-                <p className="mt-0.5 text-base font-medium leading-snug">
+                <p
+                  className="mt-1 text-[19px] font-medium leading-snug tracking-[-0.01em]"
+                  style={{ color: 'var(--accent)' }}
+                >
                   {result.translationPt}
                 </p>
               </div>
 
               {result.definitionEn && (
                 <div
-                  className="border-t pt-2.5"
+                  className="border-t pt-3"
                   style={{ borderColor: 'var(--border)' }}
                 >
                   <p
-                    className="text-[10px] font-medium uppercase tracking-widest"
+                    className="text-[10px] font-semibold uppercase tracking-[0.18em]"
                     style={{ color: 'var(--muted)' }}
                   >
-                    English Definition
+                    Definition
                   </p>
                   <p
-                    className="mt-0.5 text-sm leading-relaxed"
-                    style={{ color: 'var(--muted)' }}
+                    className="mt-1 font-editorial text-[15px] leading-relaxed"
+                    style={{ color: 'var(--ink-soft)' }}
                   >
                     {result.definitionEn}
                   </p>
                 </div>
               )}
 
+              {lookup.contextSentence && (
+                <div
+                  className="rounded-xl border px-3 py-2.5"
+                  style={{
+                    borderColor: 'var(--border)',
+                    backgroundColor: 'var(--bg)',
+                  }}
+                >
+                  <p
+                    className="line-clamp-2 font-editorial text-[12.5px] italic leading-relaxed"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    “{lookup.contextSentence}”
+                  </p>
+                </div>
+              )}
+
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  {result.cached ? 'Cached' : 'Live lookup'}
+                  {result.cached ? 'Instant cache' : 'Live lookup'}
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleSave()}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
                   style={{
-                    backgroundColor: saved ? 'var(--accent-soft)' : 'var(--accent)',
-                    color: saved ? 'var(--accent)' : '#FFFFFF',
+                    backgroundColor: saved ? 'var(--accent-soft)' : 'var(--ink)',
+                    color: saved ? 'var(--accent)' : 'var(--bg)',
                   }}
                 >
                   {saving ? (
@@ -284,7 +397,7 @@ export function LookupPopover({
                   ) : (
                     <Bookmark className="h-3.5 w-3.5" />
                   )}
-                  <span>{saved ? 'Saved' : 'Save word'}</span>
+                  <span>{saved ? 'Saved to notebook' : 'Save to notebook'}</span>
                 </button>
               </div>
             </div>

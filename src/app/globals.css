@@ -2,50 +2,74 @@
 
 :root,
 [data-theme="light"] {
-  --bg: #FAF9F6;
-  --surface: #FFFFFF;
-  --surface-subtle: #F3F0EA;
-  --ink: #1C1917;
-  --muted: #6B6560;
-  --border: #E7E3DC;
-  --accent: #B85D3B;
-  --accent-soft: #F7EAE4;
-  --highlight: rgba(184, 93, 59, 0.16);
-  --shadow-lg: 0 20px 45px -15px rgba(28, 25, 23, 0.16), 0 4px 12px -4px rgba(28, 25, 23, 0.06);
+  --bg: #F6F3EC;
+  --surface: #FCFBF8;
+  --surface-subtle: #EDE8DE;
+  --ink: #191714;
+  --ink-soft: #3D3833;
+  --muted: #736B62;
+  --border: #E4DDD0;
+  --border-strong: #D3C9B8;
+  --accent: #B85635;
+  --accent-hover: #9E4527;
+  --accent-soft: rgba(184, 86, 53, 0.11);
+  --highlight: rgba(184, 86, 53, 0.18);
+  --paper-glow: radial-gradient(1200px 520px at 50% -120px, rgba(184, 86, 53, 0.055), transparent 70%);
+  --shadow-card: 0 1px 2px rgba(25, 23, 20, 0.03), 0 10px 28px -14px rgba(25, 23, 20, 0.09);
+  --shadow-book: 0 16px 32px -12px rgba(25, 23, 20, 0.24), 0 4px 10px -3px rgba(25, 23, 20, 0.1);
+  --shadow-lg: 0 24px 54px -18px rgba(25, 23, 20, 0.2), 0 6px 16px -6px rgba(25, 23, 20, 0.08);
+  --thumb-ring: #FCFBF8;
 }
 
 [data-theme="sepia"] {
-  --bg: #F4ECD8;
-  --surface: #FAF3E3;
-  --surface-subtle: #ECE1C8;
-  --ink: #3B2F23;
-  --muted: #786552;
-  --border: #E2D5B9;
-  --accent: #9E4F2E;
-  --accent-soft: #EBDBC5;
-  --highlight: rgba(158, 79, 46, 0.18);
-  --shadow-lg: 0 20px 45px -15px rgba(59, 47, 35, 0.2), 0 4px 12px -4px rgba(59, 47, 35, 0.08);
+  --bg: #EFE6D2;
+  --surface: #F7F0E0;
+  --surface-subtle: #E5D8BE;
+  --ink: #33271C;
+  --ink-soft: #4F3E2E;
+  --muted: #7A6651;
+  --border: #DFCFAF;
+  --border-strong: #CCB791;
+  --accent: #9A4828;
+  --accent-hover: #7F391E;
+  --accent-soft: rgba(154, 72, 40, 0.12);
+  --highlight: rgba(154, 72, 40, 0.2);
+  --paper-glow: radial-gradient(1200px 520px at 50% -120px, rgba(154, 72, 40, 0.06), transparent 70%);
+  --shadow-card: 0 1px 2px rgba(51, 39, 28, 0.04), 0 10px 28px -14px rgba(51, 39, 28, 0.12);
+  --shadow-book: 0 16px 32px -12px rgba(51, 39, 28, 0.28), 0 4px 10px -3px rgba(51, 39, 28, 0.14);
+  --shadow-lg: 0 24px 54px -18px rgba(51, 39, 28, 0.26), 0 6px 16px -6px rgba(51, 39, 28, 0.1);
+  --thumb-ring: #F7F0E0;
 }
 
 [data-theme="dark"] {
-  --bg: #141413;
-  --surface: #1D1C1A;
-  --surface-subtle: #252421;
-  --ink: #E6E2DA;
-  --muted: #9A948B;
-  --border: #2C2A27;
-  --accent: #D4825E;
-  --accent-soft: #2E221D;
-  --highlight: rgba(212, 130, 94, 0.24);
-  --shadow-lg: 0 24px 50px -15px rgba(0, 0, 0, 0.65), 0 4px 14px -4px rgba(0, 0, 0, 0.45);
+  --bg: #121211;
+  --surface: #1A1917;
+  --surface-subtle: #24221F;
+  --ink: #EAE5DC;
+  --ink-soft: #C7C0B5;
+  --muted: #8E877D;
+  --border: #2B2925;
+  --border-strong: #3C3934;
+  --accent: #D9835F;
+  --accent-hover: #E59674;
+  --accent-soft: rgba(217, 131, 95, 0.14);
+  --highlight: rgba(217, 131, 95, 0.25);
+  --paper-glow: radial-gradient(1200px 520px at 50% -120px, rgba(217, 131, 95, 0.07), transparent 70%);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 32px -16px rgba(0, 0, 0, 0.55);
+  --shadow-book: 0 20px 38px -14px rgba(0, 0, 0, 0.65), 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 28px 60px -18px rgba(0, 0, 0, 0.72), 0 6px 18px -6px rgba(0, 0, 0, 0.5);
+  --thumb-ring: #1A1917;
 }
 
 html,
 body {
   background-color: var(--bg);
+  background-image: var(--paper-glow);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
   color: var(--ink);
   font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color 220ms ease, color 220ms ease;
 }
 
 ::selection {
@@ -57,6 +81,155 @@ body {
   font-family: var(--font-serif), Georgia, "Times New Roman", serif;
 }
 
+/* Tactile editorial surfaces */
+.editorial-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+/* Realistic bookbinding cover wrapper */
+.book-cover-frame {
+  position: relative;
+  border-radius: 4px 10px 10px 4px;
+  overflow: hidden;
+  box-shadow: var(--shadow-book);
+  background-color: var(--surface-subtle);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.book-cover-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.18) 0%,
+      rgba(255, 255, 255, 0.2) 2.5%,
+      rgba(0, 0, 0, 0.08) 4.5%,
+      rgba(255, 255, 255, 0.04) 7%,
+      transparent 16%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      transparent 18%,
+      transparent 82%,
+      rgba(0, 0, 0, 0.1) 100%
+    );
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+/* Custom sleek editorial range slider */
+.editorial-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+  outline: none;
+  cursor: pointer;
+}
+
+.editorial-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--thumb-ring);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.editorial-range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: var(--accent-hover);
+}
+
+.editorial-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--thumb-ring);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+/* Motion */
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popoverInAbove {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(calc(-100% + 6px)) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(-100%) scale(1);
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-popover-in {
+  animation: popoverIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-popover-in-above {
+  animation: popoverInAbove 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fade-up {
+  animation: fadeUp 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Keycap hints */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.4rem;
+  padding: 0 0.35rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  box-shadow: 0 1px 0 var(--border-strong);
+}
+
 /* Editorial EPUB prose styling */
 .epub-prose {
   color: var(--ink);
@@ -64,6 +237,7 @@ body {
   word-wrap: break-word;
   hyphens: auto;
   text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1, "onum" 1;
 }
 
 .epub-prose h1,
@@ -72,43 +246,46 @@ body {
 .epub-prose h4 {
   font-family: var(--font-serif), Georgia, serif;
   font-weight: 500;
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-  margin-top: 2em;
-  margin-bottom: 0.75em;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  margin-top: 2.1em;
+  margin-bottom: 0.85em;
   color: var(--ink);
 }
 
 .epub-prose h1 {
-  font-size: 1.75em;
-  margin-top: 0.5em;
+  font-size: 1.9em;
+  margin-top: 0.3em;
+  padding-bottom: 0.55em;
+  border-bottom: 1px solid var(--border);
 }
 
 .epub-prose h2 {
-  font-size: 1.4em;
+  font-size: 1.45em;
 }
 
 .epub-prose h3 {
   font-size: 1.18em;
+  font-style: italic;
 }
 
 .epub-prose p {
   margin-top: 0;
-  margin-bottom: 1.15em;
+  margin-bottom: 1.18em;
   cursor: text;
 }
 
 .epub-prose blockquote {
-  margin: 1.5em 0;
-  padding: 0.2em 0 0.2em 1.25em;
-  border-left: 2px solid var(--border);
-  color: var(--muted);
+  margin: 1.75em 0;
+  padding: 0.25em 0 0.25em 1.4em;
+  border-left: 2px solid var(--accent);
+  color: var(--ink-soft);
   font-style: italic;
 }
 
 .epub-prose ul,
 .epub-prose ol {
-  margin: 1em 0 1.25em 1.5em;
+  margin: 1.1em 0 1.35em 1.5em;
   padding: 0;
 }
 
@@ -121,14 +298,15 @@ body {
 }
 
 .epub-prose li {
-  margin-bottom: 0.4em;
+  margin-bottom: 0.45em;
 }
 
 .epub-prose hr {
   border: 0;
-  border-top: 1px solid var(--border);
-  margin: 2.25em auto;
-  width: 30%;
+  height: 1px;
+  background-color: var(--border-strong);
+  margin: 2.75em auto;
+  width: 24%;
 }
 
 .epub-prose img,
@@ -136,14 +314,14 @@ body {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: 1.75em auto;
+  margin: 2em auto;
   border-radius: 6px;
 }
 
 .epub-prose a {
   color: var(--accent);
   text-decoration: underline;
-  text-decoration-color: var(--border);
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
   text-underline-offset: 3px;
   cursor: pointer;
 }
@@ -155,31 +333,40 @@ body {
 .epub-prose pre,
 .epub-prose code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.88em;
+  font-size: 0.86em;
   background-color: var(--surface-subtle);
   border-radius: 4px;
 }
 
 .epub-prose code {
-  padding: 0.1em 0.35em;
+  padding: 0.12em 0.35em;
 }
 
 .epub-prose pre {
-  padding: 1em;
+  padding: 1.1em;
   overflow-x: auto;
-  margin: 1.5em 0;
+  margin: 1.6em 0;
 }
 
 .epub-prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1.5em 0;
+  margin: 1.6em 0;
   font-size: 0.92em;
 }
 
 .epub-prose th,
 .epub-prose td {
   border-bottom: 1px solid var(--border);
-  padding: 0.55em 0.75em;
+  padding: 0.6em 0.8em;
   text-align: left;
+}
+
+/* Clean scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

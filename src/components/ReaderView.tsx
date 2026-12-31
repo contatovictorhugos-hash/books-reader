@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -48,6 +48,13 @@ function getFontFamilyCss(family: ReaderFontFamily): string {
   }
 }
 
+function estimateReadingMinutes(html: string): number {
+  const plain = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!plain) return 1;
+  const words = plain.split(' ').length;
+  return Math.max(1, Math.round(words / 220));
+}
+
 export function ReaderView({ bookId }: { bookId: string }) {
   const searchParams = useSearchParams();
   const requestedChapterParam = searchParams.get('chapter');
@@ -56,6 +63,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const articleRef = useRef<HTMLElement | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoringScrollRef = useRef(false);
+  const lastScrollYRef = useRef(0);
 
   const [book, setBook] = useState<BookRecord | null>(null);
   const [chapter, setChapter] = useState<LoadedChapter | null>(null);
@@ -71,12 +79,12 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [vocabOpen, setVocabOpen] = useState(false);
+  const [headerHidden, setHeaderHidden] = useState(false);
 
   const [lookup, setLookup] = useState<SelectedLookup | null>(null);
   const [bookVocab, setBookVocab] = useState<VocabEntry[]>([]);
   const [scrollPct, setScrollPct] = useState(0);
 
-  // Sync theme attribute and fetch remote preferences
   useEffect(() => {
     applyThemeAttribute(prefs.theme);
   }, [prefs.theme]);
@@ -114,10 +122,10 @@ export function ReaderView({ bookId }: { bookId: string }) {
   }, [bookId]);
 
   const persistProgress = useCallback(
-    async (chapterIndex: number, scrollProgress: number, totalChapters: number) => {
-      if (totalChapters <= 0) return;
+    async (chapterIndex: number, scrollProgress: number, chapterCount: number) => {
+      if (chapterCount <= 0) return;
       const clampedScroll = Math.max(0, Math.min(1, scrollProgress));
-      const overall = Math.min(1, (chapterIndex + clampedScroll) / totalChapters);
+      const overall = Math.min(1, (chapterIndex + clampedScroll) / chapterCount);
       try {
         const supabase = getSupabaseClient();
         await supabase
@@ -131,7 +139,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
           })
           .eq('id', bookId);
       } catch {
-        // Ignore transient network failures
+        // Ignore transient network errors
       }
     },
     [bookId]
@@ -144,6 +152,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
       setChapterLoading(true);
       setLookup(null);
+      setHeaderHidden(false);
       try {
         const loaded = await engine.loadChapter(index);
         setChapter(loaded);
@@ -154,6 +163,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
             document.documentElement.scrollHeight - window.innerHeight;
           const targetY = restoreScroll > 0 && maxScroll > 0 ? maxScroll * restoreScroll : 0;
           window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+          lastScrollYRef.current = targetY;
           setScrollPct(restoreScroll);
           setTimeout(() => {
             restoringScrollRef.current = false;
@@ -168,7 +178,6 @@ export function ReaderView({ bookId }: { bookId: string }) {
     [persistProgress]
   );
 
-  // Initial load: book metadata -> EPUB buffer -> engine -> initial chapter
   useEffect(() => {
     let active = true;
     const init = async () => {
@@ -240,19 +249,33 @@ export function ReaderView({ bookId }: { bookId: string }) {
     };
   }, [bookId, requestedChapterParam, openChapter, loadBookVocab]);
 
-  // Track scroll progress & debounced save
+  // Auto-hide header on scroll down + debounced progress saving
   useEffect(() => {
     const onScroll = () => {
+      const currentY = window.scrollY;
+      const delta = currentY - lastScrollYRef.current;
+
+      if (!settingsOpen && !tocOpen && !vocabOpen && !lookup) {
+        if (currentY < 100) {
+          setHeaderHidden(false);
+        } else if (delta > 10 && currentY > 140) {
+          setHeaderHidden(true);
+        } else if (delta < -8) {
+          setHeaderHidden(false);
+        }
+      }
+      lastScrollYRef.current = currentY;
+
       if (restoringScrollRef.current || !chapter || !engineRef.current) return;
       const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 1;
+      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, currentY / maxScroll)) : 1;
       setScrollPct(ratio);
 
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       const currentChapterIdx = chapter.index;
-      const totalChapters = engineRef.current.chapterCount;
+      const count = engineRef.current.chapterCount;
       saveTimerRef.current = setTimeout(() => {
-        void persistProgress(currentChapterIdx, ratio, totalChapters);
+        void persistProgress(currentChapterIdx, ratio, count);
       }, 1500);
     };
 
@@ -270,9 +293,8 @@ export function ReaderView({ bookId }: { bookId: string }) {
       window.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [chapter, persistProgress]);
+  }, [chapter, persistProgress, settingsOpen, tocOpen, vocabOpen, lookup]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -300,7 +322,6 @@ export function ReaderView({ bookId }: { bookId: string }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [chapter, lookup, openChapter]);
 
-  // Close lookup popover when clicking outside
   useEffect(() => {
     if (!lookup) return;
     const onMouseDown = (e: MouseEvent) => {
@@ -343,15 +364,20 @@ export function ReaderView({ bookId }: { bookId: string }) {
     ? Math.min(1, (chapter.index + scrollPct) / Math.max(1, totalChapters))
     : book?.overall_progress ?? 0;
 
+  const readingMinutes = useMemo(
+    () => (chapter ? estimateReadingMinutes(chapter.html) : 1),
+    [chapter]
+  );
+
   const savedSet = new Set(bookVocab.map((v) => v.normalized_term));
 
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
-        <Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--accent)' }} />
-        <p className="font-editorial text-lg">Opening your book…</p>
+        <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent)' }} />
+        <p className="font-editorial text-xl">Opening your book…</p>
         <p className="text-xs" style={{ color: 'var(--muted)' }}>
-          Preparing chapters safely in your browser.
+          Sanitizing chapters safely in your browser.
         </p>
       </div>
     );
@@ -359,12 +385,12 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
   if (error || !book) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
-        <p className="font-editorial text-2xl">{error ?? 'Book not found'}</p>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-5 px-6 text-center">
+        <p className="font-editorial text-3xl">{error ?? 'Book not found'}</p>
         <Link
           href="/"
-          className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium text-white"
-          style={{ backgroundColor: 'var(--accent)' }}
+          className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium"
+          style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
         >
           <ArrowLeft className="h-4 w-4" />
           Back to library
@@ -374,31 +400,47 @@ export function ReaderView({ bookId }: { bookId: string }) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Minimal sticky reader header */}
+    <div className="flex min-h-screen flex-col">
+      {/* Whisper-thin fixed progress bar always pinned at top */}
+      <div
+        className="fixed left-0 right-0 top-0 z-50 h-[2px]"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--border) 60%, transparent)' }}
+      >
+        <div
+          className="h-full transition-all duration-150"
+          style={{
+            width: `${Math.round(overallProgress * 100)}%`,
+            backgroundColor: 'var(--accent)',
+          }}
+        />
+      </div>
+
+      {/* Auto-hiding translucent header */}
       <header
-        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        className={`fixed left-0 right-0 top-0 z-30 border-b backdrop-blur-xl transition-all duration-300 ${
+          headerHidden ? '-translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+        }`}
         style={{
-          borderColor: 'var(--border)',
-          backgroundColor: 'color-mix(in srgb, var(--bg) 90%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--bg) 86%, transparent)',
         }}
       >
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
-          <div className="flex items-center gap-1 min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
             <Link
               href="/"
               aria-label="Back to library"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:opacity-75"
               style={{ color: 'var(--muted)' }}
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
             </Link>
-            <div className="min-w-0 pl-1">
-              <p className="truncate font-editorial text-sm font-medium leading-tight sm:text-base">
+            <div className="min-w-0 pl-0.5">
+              <p className="truncate font-editorial text-[15px] font-medium leading-tight">
                 {book.title}
               </p>
               <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                {chapter?.title ?? `Chapter 1`}
+                {chapter?.title ?? 'Chapter 1'}
               </p>
             </div>
           </div>
@@ -419,7 +461,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 color: 'var(--ink)',
               }}
             >
-              <List className="h-4 w-4" strokeWidth={1.75} />
+              <List className="h-4 w-4" strokeWidth={1.7} />
             </button>
 
             <button
@@ -430,14 +472,14 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 setVocabOpen(false);
               }}
               aria-label="Reading appearance"
-              title="Appearance"
+              title="Reading studio"
               className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
               style={{
                 backgroundColor: settingsOpen ? 'var(--surface-subtle)' : 'transparent',
                 color: 'var(--ink)',
               }}
             >
-              <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
+              <SlidersHorizontal className="h-4 w-4" strokeWidth={1.7} />
             </button>
 
             <button
@@ -456,10 +498,10 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 color: 'var(--ink)',
               }}
             >
-              <Bookmark className="h-4 w-4" strokeWidth={1.75} />
+              <Bookmark className="h-4 w-4" strokeWidth={1.7} />
               {bookVocab.length > 0 && (
                 <span
-                  className="absolute right-1 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-medium text-white"
+                  className="absolute right-1 top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-semibold text-white"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   {bookVocab.length}
@@ -468,117 +510,122 @@ export function ReaderView({ bookId }: { bookId: string }) {
             </button>
           </div>
         </div>
-
-        {/* Hairline overall progress bar */}
-        <div className="h-[2px] w-full" style={{ backgroundColor: 'var(--border)' }}>
-          <div
-            className="h-full transition-all duration-150"
-            style={{
-              width: `${Math.round(overallProgress * 100)}%`,
-              backgroundColor: 'var(--accent)',
-            }}
-          />
-        </div>
       </header>
 
-      {/* Appearance settings popover */}
+      {/* Appearance Studio Popover */}
       {settingsOpen && (
         <div
-          className="fixed right-3 top-16 z-40 w-72 rounded-2xl border p-4 sm:right-6"
+          className="animate-popover-in fixed right-3 top-16 z-40 w-[300px] rounded-2xl border p-5 sm:right-6"
           style={{
-            borderColor: 'var(--border)',
+            borderColor: 'var(--border-strong)',
             backgroundColor: 'var(--surface)',
             boxShadow: 'var(--shadow-lg)',
           }}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-widest" style={{ color: 'var(--muted)' }}>
-              Reading Appearance
+            <span
+              className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+              style={{ color: 'var(--muted)' }}
+            >
+              Reading Studio
             </span>
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="rounded-full p-1 cursor-pointer"
+              className="rounded-full p-1 hover:opacity-70 cursor-pointer"
               style={{ color: 'var(--muted)' }}
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {/* Theme */}
+          {/* Mini Aa paper theme cards */}
           <div className="mt-4">
-            <p className="mb-2 text-xs" style={{ color: 'var(--muted)' }}>
-              Theme
+            <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
+              Paper
             </p>
             <div className="grid grid-cols-3 gap-2">
               {([
-                { id: 'light', label: 'Light', bg: '#FAF9F6', ink: '#1C1917' },
-                { id: 'sepia', label: 'Sepia', bg: '#F4ECD8', ink: '#3B2F23' },
-                { id: 'dark', label: 'Dark', bg: '#141413', ink: '#E6E2DA' },
-              ] as Array<{ id: ReaderTheme; label: string; bg: string; ink: string }>).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => updatePrefs({ theme: t.id })}
-                  className="rounded-xl border py-2 text-xs font-medium transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: t.bg,
-                    color: t.ink,
-                    borderColor: prefs.theme === t.id ? 'var(--accent)' : 'var(--border)',
-                    boxShadow:
-                      prefs.theme === t.id ? '0 0 0 1px var(--accent)' : 'none',
-                  }}
-                >
-                  {t.label}
-                </button>
-              ))}
+                { id: 'light', label: 'Paper', bg: '#F6F3EC', ink: '#191714' },
+                { id: 'sepia', label: 'Sepia', bg: '#EFE6D2', ink: '#33271C' },
+                { id: 'dark', label: 'Night', bg: '#161513', ink: '#EAE5DC' },
+              ] as Array<{ id: ReaderTheme; label: string; bg: string; ink: string }>).map((t) => {
+                const active = prefs.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => updatePrefs({ theme: t.id })}
+                    className="flex flex-col items-center justify-center rounded-xl border py-2.5 transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: t.bg,
+                      color: t.ink,
+                      borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
+                      boxShadow: active ? '0 0 0 1px var(--accent)' : 'none',
+                    }}
+                  >
+                    <span className="font-editorial text-lg leading-none">Aa</span>
+                    <span className="mt-1 text-[10px] font-medium opacity-75">{t.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Font family */}
-          <div className="mt-4">
-            <p className="mb-2 text-xs" style={{ color: 'var(--muted)' }}>
+          {/* Typeface */}
+          <div className="mt-5">
+            <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
               Typeface
             </p>
-            <div className="grid grid-cols-3 gap-2">
+            <div
+              className="grid grid-cols-3 gap-1 rounded-xl border p-1"
+              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+            >
               {([
-                { id: 'serif', label: 'Newsreader' },
-                { id: 'georgia', label: 'Georgia' },
+                { id: 'serif', label: 'Editorial' },
+                { id: 'georgia', label: 'Classic' },
                 { id: 'sans', label: 'Sans' },
-              ] as Array<{ id: ReaderFontFamily; label: string }>).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => updatePrefs({ font_family: f.id })}
-                  className="rounded-xl border py-1.5 text-xs font-medium cursor-pointer"
-                  style={{
-                    fontFamily: getFontFamilyCss(f.id),
-                    borderColor: prefs.font_family === f.id ? 'var(--accent)' : 'var(--border)',
-                    backgroundColor:
-                      prefs.font_family === f.id ? 'var(--accent-soft)' : 'transparent',
-                    color: prefs.font_family === f.id ? 'var(--accent)' : 'var(--ink)',
-                  }}
-                >
-                  {f.label}
-                </button>
-              ))}
+              ] as Array<{ id: ReaderFontFamily; label: string }>).map((f) => {
+                const active = prefs.font_family === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => updatePrefs({ font_family: f.id })}
+                    className="rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      fontFamily: getFontFamilyCss(f.id),
+                      backgroundColor: active ? 'var(--surface)' : 'transparent',
+                      color: active ? 'var(--ink)' : 'var(--muted)',
+                      boxShadow: active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Font size */}
-          <div className="mt-4">
-            <div className="mb-2 flex items-center justify-between text-xs" style={{ color: 'var(--muted)' }}>
-              <span>Font size</span>
-              <span>{prefs.font_size}px</span>
+          <div className="mt-5">
+            <div
+              className="mb-2.5 flex items-center justify-between text-xs"
+              style={{ color: 'var(--ink-soft)' }}
+            >
+              <span className="font-medium">Size</span>
+              <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
+                {prefs.font_size}px
+              </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => updatePrefs({ font_size: Math.max(14, prefs.font_size - 1) })}
-                className="flex h-8 w-9 items-center justify-center rounded-lg border cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border cursor-pointer hover:opacity-75"
+                style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg)' }}
               >
-                <Minus className="h-3.5 w-3.5" />
+                <Minus className="h-3 w-3" />
               </button>
               <input
                 type="range"
@@ -587,24 +634,63 @@ export function ReaderView({ bookId }: { bookId: string }) {
                 step={1}
                 value={prefs.font_size}
                 onChange={(e) => updatePrefs({ font_size: Number(e.target.value) })}
-                className="flex-1 accent-[#B85D3B]"
+                className="editorial-range flex-1"
               />
               <button
                 type="button"
                 onClick={() => updatePrefs({ font_size: Math.min(28, prefs.font_size + 1) })}
-                className="flex h-8 w-9 items-center justify-center rounded-lg border cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border cursor-pointer hover:opacity-75"
+                style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg)' }}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3 w-3" />
               </button>
             </div>
           </div>
 
+          {/* Line spacing */}
+          <div className="mt-5">
+            <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
+              Line spacing
+            </p>
+            <div
+              className="grid grid-cols-3 gap-1 rounded-xl border p-1"
+              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+            >
+              {[
+                { label: 'Compact', val: 1.55 },
+                { label: 'Balanced', val: 1.75 },
+                { label: 'Airy', val: 1.95 },
+              ].map((opt) => {
+                const active = Math.abs(prefs.line_height - opt.val) < 0.08;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => updatePrefs({ line_height: opt.val })}
+                    className="rounded-lg py-1.5 text-[11px] font-medium transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--surface)' : 'transparent',
+                      color: active ? 'var(--ink)' : 'var(--muted)',
+                      boxShadow: active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Column width */}
-          <div className="mt-4">
-            <div className="mb-2 flex items-center justify-between text-xs" style={{ color: 'var(--muted)' }}>
-              <span>Column width</span>
-              <span>{prefs.column_width}px</span>
+          <div className="mt-5">
+            <div
+              className="mb-2.5 flex items-center justify-between text-xs"
+              style={{ color: 'var(--ink-soft)' }}
+            >
+              <span className="font-medium">Measure</span>
+              <span className="tabular-nums" style={{ color: 'var(--muted)' }}>
+                {prefs.column_width}px
+              </span>
             </div>
             <input
               type="range"
@@ -613,24 +699,34 @@ export function ReaderView({ bookId }: { bookId: string }) {
               step={20}
               value={prefs.column_width}
               onChange={(e) => updatePrefs({ column_width: Number(e.target.value) })}
-              className="w-full accent-[#B85D3B]"
+              className="editorial-range"
             />
           </div>
         </div>
       )}
 
       {/* Main reading canvas */}
-      <main className="flex-1 px-5 pb-20 pt-10 sm:px-10 sm:pt-14">
+      <main className="flex-1 px-6 pb-24 pt-24 sm:px-12 sm:pt-28">
         <div
-          className="mx-auto transition-[max-width] duration-150"
+          className="mx-auto transition-[max-width] duration-200"
           style={{ maxWidth: `${prefs.column_width}px` }}
         >
-          <p className="mb-8 text-center text-xs" style={{ color: 'var(--muted)' }}>
-            Click any word or select a phrase to translate
-          </p>
+          {chapter && (
+            <div
+              className="mb-10 flex items-center justify-between border-b pb-3 text-[11px]"
+              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+            >
+              <span className="uppercase tracking-[0.18em]">
+                Chapter {chapter.index + 1} of {totalChapters}
+              </span>
+              <span className="font-editorial italic text-xs">
+                ~{readingMinutes} min read · Tap any word to translate
+              </span>
+            </div>
+          )}
 
           {chapterLoading ? (
-            <div className="flex items-center justify-center py-24">
+            <div className="flex items-center justify-center py-28">
               <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--muted)' }} />
             </div>
           ) : (
@@ -638,7 +734,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
               ref={articleRef}
               onClick={handleArticleClick}
               onMouseUp={handleArticleMouseUp}
-              className="epub-prose"
+              className="epub-prose animate-fade-up"
               style={{
                 fontFamily: getFontFamilyCss(prefs.font_family),
                 fontSize: `${prefs.font_size}px`,
@@ -648,33 +744,38 @@ export function ReaderView({ bookId }: { bookId: string }) {
             />
           )}
 
-          {/* Chapter navigation footer */}
           {chapter && (
             <nav
-              className="mt-16 flex items-center justify-between gap-4 border-t pt-8"
+              className="mt-20 flex items-center justify-between gap-4 border-t pt-8"
               style={{ borderColor: 'var(--border)' }}
             >
               <button
                 type="button"
                 disabled={chapter.index <= 0}
                 onClick={() => void openChapter(chapter.index - 1, 0)}
-                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition-opacity hover:opacity-80 disabled:opacity-35 cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium transition-all hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--surface)',
+                }}
               >
                 <ChevronLeft className="h-4 w-4" />
                 <span>Previous</span>
               </button>
 
-              <span className="text-xs tabular-nums" style={{ color: 'var(--muted)' }}>
-                {chapter.index + 1} / {totalChapters} · {Math.round(overallProgress * 100)}%
+              <span className="font-editorial text-sm italic tabular-nums" style={{ color: 'var(--muted)' }}>
+                {Math.round(overallProgress * 100)}% complete
               </span>
 
               <button
                 type="button"
                 disabled={chapter.index >= totalChapters - 1}
                 onClick={() => void openChapter(chapter.index + 1, 0)}
-                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition-opacity hover:opacity-80 disabled:opacity-35 cursor-pointer"
-                style={{ borderColor: 'var(--border)' }}
+                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium transition-all hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--surface)',
+                }}
               >
                 <span>Next</span>
                 <ChevronRight className="h-4 w-4" />
@@ -688,34 +789,37 @@ export function ReaderView({ bookId }: { bookId: string }) {
       {tocOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0"
-            style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+            className="fixed inset-0 backdrop-blur-[2px]"
+            style={{ backgroundColor: 'rgba(18, 18, 17, 0.35)' }}
             onClick={() => setTocOpen(false)}
           />
           <aside
             className="relative z-10 flex h-full w-80 max-w-[85vw] flex-col border-r"
             style={{
-              borderColor: 'var(--border)',
+              borderColor: 'var(--border-strong)',
               backgroundColor: 'var(--surface)',
               boxShadow: 'var(--shadow-lg)',
             }}
           >
             <div
-              className="flex items-center justify-between border-b px-5 py-4"
+              className="flex items-center justify-between border-b px-5 py-5"
               style={{ borderColor: 'var(--border)' }}
             >
-              <div>
-                <p className="text-xs font-medium uppercase tracking-widest" style={{ color: 'var(--muted)' }}>
+              <div className="min-w-0">
+                <p
+                  className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+                  style={{ color: 'var(--accent)' }}
+                >
                   Contents
                 </p>
-                <p className="mt-0.5 font-editorial text-base font-medium line-clamp-1">
+                <p className="mt-1 truncate font-editorial text-lg font-medium">
                   {book.title}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setTocOpen(false)}
-                className="rounded-full p-1.5 cursor-pointer"
+                className="rounded-full p-1.5 cursor-pointer hover:opacity-75"
                 style={{ color: 'var(--muted)' }}
               >
                 <X className="h-4 w-4" />
@@ -732,14 +836,20 @@ export function ReaderView({ bookId }: { bookId: string }) {
                       setTocOpen(false);
                       void openChapter(item.chapterIndex, 0);
                     }}
-                    className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition-colors cursor-pointer"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors cursor-pointer"
                     style={{
-                      paddingLeft: `${12 + item.level * 14}px`,
+                      paddingLeft: `${14 + item.level * 14}px`,
                       backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--ink)',
+                      color: active ? 'var(--accent)' : 'var(--ink-soft)',
                       fontWeight: active ? 500 : 400,
                     }}
                   >
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: active ? 'var(--accent)' : 'transparent',
+                      }}
+                    />
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -753,34 +863,37 @@ export function ReaderView({ bookId }: { bookId: string }) {
       {vocabOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
-            className="fixed inset-0"
-            style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+            className="fixed inset-0 backdrop-blur-[2px]"
+            style={{ backgroundColor: 'rgba(18, 18, 17, 0.35)' }}
             onClick={() => setVocabOpen(false)}
           />
           <aside
             className="relative z-10 flex h-full w-96 max-w-[90vw] flex-col border-l"
             style={{
-              borderColor: 'var(--border)',
+              borderColor: 'var(--border-strong)',
               backgroundColor: 'var(--surface)',
               boxShadow: 'var(--shadow-lg)',
             }}
           >
             <div
-              className="flex items-center justify-between border-b px-5 py-4"
+              className="flex items-center justify-between border-b px-5 py-5"
               style={{ borderColor: 'var(--border)' }}
             >
               <div>
-                <p className="text-xs font-medium uppercase tracking-widest" style={{ color: 'var(--muted)' }}>
+                <p
+                  className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+                  style={{ color: 'var(--accent)' }}
+                >
                   Saved Words ({bookVocab.length})
                 </p>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                <p className="mt-1 font-editorial text-lg font-medium">
                   From this book
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setVocabOpen(false)}
-                className="rounded-full p-1.5 cursor-pointer"
+                className="rounded-full p-1.5 cursor-pointer hover:opacity-75"
                 style={{ color: 'var(--muted)' }}
               >
                 <X className="h-4 w-4" />
@@ -788,14 +901,14 @@ export function ReaderView({ bookId }: { bookId: string }) {
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {bookVocab.length === 0 ? (
-                <p className="py-10 text-center text-sm" style={{ color: 'var(--muted)' }}>
-                  No saved words yet. Click any word while reading to save it here.
+                <p className="py-12 text-center font-editorial text-base italic" style={{ color: 'var(--muted)' }}>
+                  Tap any word while reading to build your notebook for this book.
                 </p>
               ) : (
                 bookVocab.map((entry) => (
                   <div
                     key={entry.id}
-                    className="rounded-xl border p-3.5"
+                    className="rounded-2xl border p-4"
                     style={{
                       borderColor: 'var(--border)',
                       backgroundColor: 'var(--bg)',
@@ -803,17 +916,20 @@ export function ReaderView({ bookId }: { bookId: string }) {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-editorial text-base font-medium">{entry.term}</p>
-                        <p className="text-sm font-medium" style={{ color: 'var(--accent)' }}>
+                        <p className="font-editorial text-lg font-medium leading-tight">
+                          {entry.term}
+                        </p>
+                        <p className="mt-0.5 text-sm font-medium" style={{ color: 'var(--accent)' }}>
                           {entry.translation_pt}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => speakEnglish(entry.term)}
-                        className="rounded-full p-1.5 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
                         style={{
-                          backgroundColor: 'var(--surface-subtle)',
+                          borderColor: 'var(--border)',
+                          backgroundColor: 'var(--surface)',
                           color: 'var(--ink)',
                         }}
                       >
@@ -822,8 +938,8 @@ export function ReaderView({ bookId }: { bookId: string }) {
                     </div>
                     {entry.context_sentence && (
                       <p
-                        className="mt-2 font-editorial text-xs italic leading-relaxed"
-                        style={{ color: 'var(--muted)' }}
+                        className="mt-2.5 border-l-2 pl-2.5 font-editorial text-xs italic leading-relaxed"
+                        style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
                       >
                         “{entry.context_sentence}”
                       </p>
@@ -835,8 +951,8 @@ export function ReaderView({ bookId }: { bookId: string }) {
             <div className="border-t p-4" style={{ borderColor: 'var(--border)' }}>
               <Link
                 href="/vocabulary"
-                className="flex w-full items-center justify-center rounded-full py-2.5 text-sm font-medium text-white"
-                style={{ backgroundColor: 'var(--accent)' }}
+                className="flex w-full items-center justify-center rounded-full py-2.5 text-[13px] font-medium transition-opacity hover:opacity-90"
+                style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
               >
                 Open full vocabulary notebook
               </Link>
@@ -845,7 +961,6 @@ export function ReaderView({ bookId }: { bookId: string }) {
         </div>
       )}
 
-      {/* Lookup Popover */}
       {lookup && chapter && (
         <LookupPopover
           key={`${chapter.index}:${lookup.text}`}

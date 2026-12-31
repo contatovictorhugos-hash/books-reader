@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Search,
@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ChevronLeft,
   ChevronRight,
+  ArrowUpRight,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { speakEnglish } from '@/lib/selection';
@@ -23,6 +24,8 @@ const MASTERY_LABELS: Record<MasteryStatus, string> = {
   mastered: 'Mastered',
 };
 
+const MASTERY_ORDER: MasteryStatus[] = ['learning', 'reviewing', 'mastered'];
+
 function highlightTerm(sentence: string, term: string) {
   if (!term) return sentence;
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -31,7 +34,7 @@ function highlightTerm(sentence: string, term: string) {
     part.toLowerCase() === term.toLowerCase() ? (
       <mark
         key={i}
-        className="rounded px-0.5 font-medium"
+        className="rounded px-1 font-medium not-italic"
         style={{ backgroundColor: 'var(--highlight)', color: 'var(--ink)' }}
       >
         {part}
@@ -83,6 +86,18 @@ export function VocabularyView() {
     return Array.from(map.entries());
   }, [entries]);
 
+  const counts = useMemo(() => {
+    let learning = 0;
+    let reviewing = 0;
+    let mastered = 0;
+    for (const e of entries) {
+      if (e.mastery === 'mastered') mastered++;
+      else if (e.mastery === 'reviewing') reviewing++;
+      else learning++;
+    }
+    return { total: entries.length, learning, reviewing, mastered };
+  }, [entries]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter((e) => {
@@ -97,11 +112,11 @@ export function VocabularyView() {
     });
   }, [entries, search, bookFilter, masteryFilter]);
 
-  const updateMastery = async (id: string, mastery: MasteryStatus) => {
+  const updateMastery = useCallback(async (id: string, mastery: MasteryStatus) => {
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, mastery } : e)));
     const supabase = getSupabaseClient();
     await supabase.from('vocab_entries').update({ mastery }).eq('id', id);
-  };
+  }, []);
 
   const deleteEntry = async (id: string) => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
@@ -112,30 +127,65 @@ export function VocabularyView() {
   const activeCard = filtered[cardIndex] ?? filtered[0] ?? null;
   const safeCardIndex = activeCard ? filtered.indexOf(activeCard) : 0;
 
+  // Keyboard shortcuts for flashcard review studio
+  useEffect(() => {
+    if (mode !== 'flashcards' || !activeCard || filtered.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+
+      if (e.code === 'Space' || e.key === 'Enter') {
+        e.preventDefault();
+        setRevealed((r) => !r);
+      } else if (e.key === 'ArrowRight') {
+        setRevealed(false);
+        setCardIndex((i) => (i + 1) % filtered.length);
+      } else if (e.key === 'ArrowLeft') {
+        setRevealed(false);
+        setCardIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+        const nextStatus = MASTERY_ORDER[Number(e.key) - 1];
+        void updateMastery(activeCard.id, nextStatus);
+        setRevealed(false);
+        setCardIndex((i) => (i + 1) % filtered.length);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, activeCard, filtered.length, updateMastery]);
+
+  const resetDeck = () => {
+    setCardIndex(0);
+    setRevealed(false);
+  };
+
   return (
-    <main className="mx-auto max-w-5xl px-5 pb-24 pt-10 sm:px-8 sm:pt-12">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <main className="mx-auto max-w-5xl px-5 pb-28 pt-10 sm:px-8 sm:pt-14 animate-fade-up">
+      {/* Header row */}
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-editorial text-3xl font-medium tracking-tight sm:text-4xl">
+          <p
+            className="text-[11px] font-semibold uppercase tracking-[0.2em]"
+            style={{ color: 'var(--accent)' }}
+          >
+            Active Lexicon
+          </p>
+          <h1 className="font-editorial mt-1.5 text-4xl font-medium tracking-[-0.025em] sm:text-[44px]">
             Vocabulary
           </h1>
-          <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)' }}>
-            {entries.length} {entries.length === 1 ? 'expression' : 'expressions'} saved from your readings.
-          </p>
         </div>
 
         <div
-          className="inline-flex rounded-full border p-1 self-start sm:self-auto"
+          className="inline-flex self-start rounded-full border p-1 sm:self-auto"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
         >
           <button
             type="button"
             onClick={() => {
               setMode('list');
-              setCardIndex(0);
-              setRevealed(false);
+              resetDeck();
             }}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
             style={{
               backgroundColor: mode === 'list' ? 'var(--surface-subtle)' : 'transparent',
               color: mode === 'list' ? 'var(--ink)' : 'var(--muted)',
@@ -148,10 +198,9 @@ export function VocabularyView() {
             type="button"
             onClick={() => {
               setMode('flashcards');
-              setCardIndex(0);
-              setRevealed(false);
+              resetDeck();
             }}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
             style={{
               backgroundColor: mode === 'flashcards' ? 'var(--surface-subtle)' : 'transparent',
               color: mode === 'flashcards' ? 'var(--ink)' : 'var(--muted)',
@@ -163,80 +212,147 @@ export function VocabularyView() {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
-            style={{ color: 'var(--muted)' }}
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setCardIndex(0);
-              setRevealed(false);
-            }}
-            placeholder="Search words, translations, or excerpts…"
-            className="w-full rounded-full border py-2 pl-10 pr-4 text-sm outline-none focus:ring-1"
-            style={{
-              borderColor: 'var(--border)',
-              backgroundColor: 'var(--surface)',
-              color: 'var(--ink)',
-            }}
-          />
+      {/* Quiet editorial stats strip */}
+      {entries.length > 0 && (
+        <div
+          className="mt-8 grid grid-cols-3 border-y py-5"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <div>
+            <p className="font-editorial text-3xl font-medium tabular-nums">
+              {counts.total}
+            </p>
+            <p className="mt-0.5 text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--muted)' }}>
+              Saved
+            </p>
+          </div>
+          <div className="border-l pl-5 sm:pl-8" style={{ borderColor: 'var(--border)' }}>
+            <p className="font-editorial text-3xl font-medium tabular-nums">
+              {counts.learning + counts.reviewing}
+            </p>
+            <p className="mt-0.5 text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--muted)' }}>
+              In progress
+            </p>
+          </div>
+          <div className="border-l pl-5 sm:pl-8" style={{ borderColor: 'var(--border)' }}>
+            <p
+              className="font-editorial text-3xl font-medium tabular-nums"
+              style={{ color: 'var(--accent)' }}
+            >
+              {counts.mastered}
+            </p>
+            <p className="mt-0.5 text-[11px] uppercase tracking-[0.16em]" style={{ color: 'var(--muted)' }}>
+              Mastered
+            </p>
+          </div>
         </div>
+      )}
 
-        <select
-          value={bookFilter}
-          onChange={(e) => {
-            setBookFilter(e.target.value);
-            setCardIndex(0);
-            setRevealed(false);
-          }}
-          className="rounded-full border px-4 py-2 text-sm outline-none cursor-pointer"
-          style={{
-            borderColor: 'var(--border)',
-            backgroundColor: 'var(--surface)',
-            color: 'var(--ink)',
-          }}
-        >
-          <option value="all">All books</option>
-          {books.map(([id, title]) => (
-            <option key={id} value={id}>
-              {title}
-            </option>
-          ))}
-        </select>
+      {/* Search + segmented pills (zero native selects) */}
+      {entries.length > 0 && (
+        <div className="mt-7 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
+                style={{ color: 'var(--muted)' }}
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  resetDeck();
+                }}
+                placeholder="Search words, translations, or excerpts…"
+                className="w-full rounded-full border py-2.5 pl-11 pr-4 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+                style={{
+                  borderColor: 'var(--border)',
+                  backgroundColor: 'var(--surface)',
+                  color: 'var(--ink)',
+                }}
+              />
+            </div>
 
-        <select
-          value={masteryFilter}
-          onChange={(e) => {
-            setMasteryFilter(e.target.value as 'all' | MasteryStatus);
-            setCardIndex(0);
-            setRevealed(false);
-          }}
-          className="rounded-full border px-4 py-2 text-sm outline-none cursor-pointer"
-          style={{
-            borderColor: 'var(--border)',
-            backgroundColor: 'var(--surface)',
-            color: 'var(--ink)',
-          }}
-        >
-          <option value="all">All stages</option>
-          <option value="learning">Learning</option>
-          <option value="reviewing">Reviewing</option>
-          <option value="mastered">Mastered</option>
-        </select>
-      </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {([
+                { id: 'all', label: 'All', count: counts.total },
+                { id: 'learning', label: 'Learning', count: counts.learning },
+                { id: 'reviewing', label: 'Reviewing', count: counts.reviewing },
+                { id: 'mastered', label: 'Mastered', count: counts.mastered },
+              ] as Array<{ id: 'all' | MasteryStatus; label: string; count: number }>).map((pill) => {
+                const active = masteryFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setMasteryFilter(pill.id);
+                      resetDeck();
+                    }}
+                    className="shrink-0 rounded-full border px-3.5 py-2 text-xs font-medium transition-all cursor-pointer"
+                    style={{
+                      borderColor: active ? 'var(--ink)' : 'var(--border)',
+                      backgroundColor: active ? 'var(--ink)' : 'var(--surface)',
+                      color: active ? 'var(--bg)' : 'var(--ink-soft)',
+                    }}
+                  >
+                    {pill.label}{' '}
+                    <span className="opacity-65 tabular-nums">{pill.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {books.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setBookFilter('all');
+                  resetDeck();
+                }}
+                className="shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor:
+                    bookFilter === 'all' ? 'var(--accent-soft)' : 'transparent',
+                  color: bookFilter === 'all' ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                All books
+              </button>
+              {books.map(([id, title]) => {
+                const active = bookFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setBookFilter(id);
+                      resetDeck();
+                    }}
+                    className="shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--muted)',
+                    }}
+                  >
+                    {title}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
-        <div className="mt-10 grid gap-4 sm:grid-cols-2">
+        <div className="mt-10 grid gap-5 sm:grid-cols-2">
           {[0, 1, 2, 3].map((n) => (
             <div
               key={n}
-              className="h-36 animate-pulse rounded-2xl border"
+              className="h-44 animate-pulse rounded-3xl border"
               style={{
                 borderColor: 'var(--border)',
                 backgroundColor: 'var(--surface)',
@@ -245,23 +361,23 @@ export function VocabularyView() {
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div
-          className="mt-12 rounded-2xl border border-dashed px-6 py-16 text-center"
-          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-        >
-          <p className="font-editorial text-xl font-medium">
-            {entries.length === 0 ? 'Your vocabulary notebook is empty' : 'No matching entries'}
+        <div className="editorial-card mt-12 rounded-3xl px-6 py-20 text-center">
+          <p className="font-editorial text-3xl font-medium">
+            {entries.length === 0 ? 'Your notebook is waiting' : 'No matching entries'}
           </p>
-          <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)' }}>
+          <p
+            className="mx-auto mt-2 max-w-sm text-sm leading-relaxed"
+            style={{ color: 'var(--muted)' }}
+          >
             {entries.length === 0
-              ? 'Open a book in your library and click any word or phrase to save it here.'
-              : 'Try adjusting your search or filters.'}
+              ? 'Open a book in your library and click any word or phrase to save it with its original context.'
+              : 'Try adjusting your search or filter pills.'}
           </p>
           {entries.length === 0 && (
             <Link
               href="/"
-              className="mt-6 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium text-white"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="mt-7 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-medium"
+              style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
             >
               <BookOpen className="h-4 w-4" />
               Go to library
@@ -269,29 +385,26 @@ export function VocabularyView() {
           )}
         </div>
       ) : mode === 'list' ? (
-        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        <div className="mt-8 grid gap-5 sm:grid-cols-2">
           {filtered.map((entry) => (
             <article
               key={entry.id}
-              className="flex flex-col rounded-2xl border p-5"
-              style={{
-                borderColor: 'var(--border)',
-                backgroundColor: 'var(--surface)',
-              }}
+              className="editorial-card group flex flex-col rounded-3xl p-6 transition-transform duration-200 hover:-translate-y-0.5"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="font-editorial text-xl font-medium leading-tight">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="font-editorial text-[26px] font-medium leading-tight tracking-[-0.015em]">
                       {entry.term}
                     </h2>
                     <button
                       type="button"
                       onClick={() => speakEnglish(entry.term)}
                       aria-label={`Pronounce ${entry.term}`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full cursor-pointer"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors hover:opacity-75 cursor-pointer"
                       style={{
-                        backgroundColor: 'var(--surface-subtle)',
+                        borderColor: 'var(--border)',
+                        backgroundColor: 'var(--bg)',
                         color: 'var(--ink)',
                       }}
                     >
@@ -299,9 +412,27 @@ export function VocabularyView() {
                     </button>
                   </div>
                   {(entry.phonetic || entry.part_of_speech) && (
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                      {[entry.phonetic, entry.part_of_speech].filter(Boolean).join(' · ')}
-                    </p>
+                    <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                      {entry.phonetic && (
+                        <span
+                          className="rounded-md px-1.5 py-0.5 font-mono text-[11px]"
+                          style={{
+                            backgroundColor: 'var(--surface-subtle)',
+                            color: 'var(--ink-soft)',
+                          }}
+                        >
+                          {entry.phonetic}
+                        </span>
+                      )}
+                      {entry.part_of_speech && (
+                        <span
+                          className="font-editorial text-xs italic"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          {entry.part_of_speech}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -309,44 +440,50 @@ export function VocabularyView() {
                   type="button"
                   onClick={() => void deleteEntry(entry.id)}
                   aria-label={`Delete ${entry.term}`}
-                  className="rounded-full p-1.5 opacity-60 transition-opacity hover:opacity-100 cursor-pointer"
+                  className="rounded-full p-1.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-55 focus:opacity-100 cursor-pointer"
                   style={{ color: 'var(--muted)' }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
 
-              <p className="mt-3 text-base font-medium" style={{ color: 'var(--accent)' }}>
+              <p
+                className="mt-4 text-lg font-medium leading-snug"
+                style={{ color: 'var(--accent)' }}
+              >
                 {entry.translation_pt}
               </p>
 
               {entry.definition_en && (
-                <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
+                <p
+                  className="mt-1.5 font-editorial text-[15px] leading-relaxed"
+                  style={{ color: 'var(--ink-soft)' }}
+                >
                   {entry.definition_en}
                 </p>
               )}
 
               {entry.context_sentence && (
                 <blockquote
-                  className="mt-3.5 border-l-2 pl-3 font-editorial text-sm italic leading-relaxed"
-                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  className="mt-4 border-l-2 pl-3.5 font-editorial text-[14px] italic leading-relaxed"
+                  style={{ borderColor: 'var(--accent)', color: 'var(--muted)' }}
                 >
                   “{highlightTerm(entry.context_sentence, entry.term)}”
                 </blockquote>
               )}
 
               <div
-                className="mt-auto flex items-center justify-between gap-2 border-t pt-3.5 text-xs"
-                style={{ borderColor: 'var(--border)', marginTop: '16px' }}
+                className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs"
+                style={{ borderColor: 'var(--border)', marginTop: '20px' }}
               >
                 {entry.book_id ? (
                   <Link
                     href={`/read/${entry.book_id}?chapter=${entry.chapter_index}`}
-                    className="truncate hover:underline"
+                    className="inline-flex min-w-0 items-center gap-1 truncate font-medium transition-opacity hover:opacity-70"
                     style={{ color: 'var(--muted)' }}
                   >
-                    {entry.book_title || 'Book'}
-                    {entry.chapter_title ? ` · ${entry.chapter_title}` : ''}
+                    <span className="truncate">{entry.book_title || 'Book'}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0" />
                   </Link>
                 ) : (
                   <span className="truncate" style={{ color: 'var(--muted)' }}>
@@ -354,141 +491,219 @@ export function VocabularyView() {
                   </span>
                 )}
 
-                <select
-                  value={entry.mastery}
-                  onChange={(e) =>
-                    void updateMastery(entry.id, e.target.value as MasteryStatus)
-                  }
-                  className="rounded-full border px-2.5 py-1 text-[11px] font-medium outline-none cursor-pointer"
-                  style={{
-                    borderColor: 'var(--border)',
-                    backgroundColor:
-                      entry.mastery === 'mastered'
-                        ? 'var(--accent-soft)'
-                        : 'var(--surface-subtle)',
-                    color:
-                      entry.mastery === 'mastered' ? 'var(--accent)' : 'var(--ink)',
-                  }}
+                {/* Tactile 3-stage mastery pill switcher */}
+                <div
+                  className="inline-flex rounded-full border p-0.5"
+                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
                 >
-                  {(['learning', 'reviewing', 'mastered'] as MasteryStatus[]).map((s) => (
-                    <option key={s} value={s}>
-                      {MASTERY_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
+                  {MASTERY_ORDER.map((status) => {
+                    const active = entry.mastery === status;
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => void updateMastery(entry.id, status)}
+                        className="rounded-full px-2.5 py-1 text-[10px] font-medium transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? status === 'mastered'
+                              ? 'var(--accent-soft)'
+                              : 'var(--surface)'
+                            : 'transparent',
+                          color: active
+                            ? status === 'mastered'
+                              ? 'var(--accent)'
+                              : 'var(--ink)'
+                            : 'var(--muted)',
+                          boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                        }}
+                      >
+                        {MASTERY_LABELS[status]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </article>
           ))}
         </div>
       ) : activeCard ? (
-        <div className="mx-auto mt-10 max-w-xl">
-          <div className="mb-3 flex items-center justify-between text-xs" style={{ color: 'var(--muted)' }}>
-            <span>
+        /* Tactile Flashcard Review Studio with paper-stack depth */
+        <div className="mx-auto mt-12 max-w-xl">
+          <div
+            className="mb-4 flex items-center justify-between text-xs tabular-nums"
+            style={{ color: 'var(--muted)' }}
+          >
+            <span className="uppercase tracking-[0.18em]">
               Card {safeCardIndex + 1} of {filtered.length}
             </span>
-            <span>{MASTERY_LABELS[activeCard.mastery]}</span>
+            <span className="font-editorial italic text-sm">
+              {MASTERY_LABELS[activeCard.mastery]}
+            </span>
           </div>
 
-          <div
-            onClick={() => setRevealed((r) => !r)}
-            className="flex min-h-[300px] flex-col items-center justify-center rounded-3xl border p-8 text-center transition-all cursor-pointer"
-            style={{
-              borderColor: 'var(--border)',
-              backgroundColor: 'var(--surface)',
-              boxShadow: 'var(--shadow-lg)',
-            }}
-          >
-            <div className="flex items-center gap-2.5">
-              <h2 className="font-editorial text-3xl font-medium sm:text-4xl">
-                {activeCard.term}
-              </h2>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  speakEnglish(activeCard.term);
-                }}
-                className="flex h-9 w-9 items-center justify-center rounded-full cursor-pointer"
-                style={{ backgroundColor: 'var(--surface-subtle)', color: 'var(--ink)' }}
-              >
-                <Volume2 className="h-4 w-4" />
-              </button>
-            </div>
-            {activeCard.phonetic && (
-              <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
-                {activeCard.phonetic}
-              </p>
-            )}
-
-            {revealed ? (
-              <div className="mt-6 w-full border-t pt-6" style={{ borderColor: 'var(--border)' }}>
-                <p className="text-xl font-medium" style={{ color: 'var(--accent)' }}>
-                  {activeCard.translation_pt}
-                </p>
-                {activeCard.definition_en && (
-                  <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                    {activeCard.definition_en}
-                  </p>
-                )}
-                {activeCard.context_sentence && (
-                  <p className="mt-4 font-editorial text-sm italic leading-relaxed">
-                    “{highlightTerm(activeCard.context_sentence, activeCard.term)}”
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="mt-8 inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
-                <RotateCcw className="h-3.5 w-3.5" />
-                Tap card to reveal translation
-              </p>
-            )}
-          </div>
-
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-            {(['learning', 'reviewing', 'mastered'] as MasteryStatus[]).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => {
-                  void updateMastery(activeCard.id, status);
-                  setRevealed(false);
-                  setCardIndex((i) => (i + 1) % filtered.length);
-                }}
-                className="rounded-full border px-4 py-2 text-xs font-medium transition-opacity hover:opacity-80 cursor-pointer"
+          <div className="relative pb-4">
+            {/* Layered paper stack behind active card */}
+            {filtered.length > 2 && (
+              <div
+                className="pointer-events-none absolute inset-x-6 bottom-0 top-4 rounded-3xl border opacity-55"
                 style={{
-                  borderColor:
-                    activeCard.mastery === status ? 'var(--accent)' : 'var(--border)',
-                  backgroundColor:
-                    activeCard.mastery === status ? 'var(--accent-soft)' : 'var(--surface)',
-                  color: activeCard.mastery === status ? 'var(--accent)' : 'var(--ink)',
+                  borderColor: 'var(--border)',
+                  backgroundColor: 'var(--surface-subtle)',
                 }}
-              >
-                Mark as {MASTERY_LABELS[status]}
-              </button>
-            ))}
+              />
+            )}
+            {filtered.length > 1 && (
+              <div
+                className="pointer-events-none absolute inset-x-3 bottom-2 top-2 rounded-3xl border opacity-80"
+                style={{
+                  borderColor: 'var(--border)',
+                  backgroundColor: 'var(--surface)',
+                }}
+              />
+            )}
+
+            <div
+              onClick={() => setRevealed((r) => !r)}
+              className="relative flex min-h-[340px] flex-col items-center justify-center rounded-3xl border p-8 text-center transition-all duration-200 cursor-pointer sm:p-10"
+              style={{
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--surface)',
+                boxShadow: 'var(--shadow-lg)',
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <h2 className="font-editorial text-4xl font-medium tracking-[-0.02em] sm:text-5xl">
+                  {activeCard.term}
+                </h2>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    speakEnglish(activeCard.term);
+                  }}
+                  aria-label="Pronounce"
+                  className="flex h-10 w-10 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'var(--bg)',
+                    color: 'var(--ink)',
+                  }}
+                >
+                  <Volume2 className="h-4 w-4" />
+                </button>
+              </div>
+              {activeCard.phonetic && (
+                <p
+                  className="mt-2 rounded-md px-2 py-0.5 font-mono text-xs"
+                  style={{
+                    backgroundColor: 'var(--surface-subtle)',
+                    color: 'var(--ink-soft)',
+                  }}
+                >
+                  {activeCard.phonetic}
+                </p>
+              )}
+
+              {revealed ? (
+                <div
+                  className="animate-fade-up mt-7 w-full border-t pt-7"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  <p className="text-2xl font-medium" style={{ color: 'var(--accent)' }}>
+                    {activeCard.translation_pt}
+                  </p>
+                  {activeCard.definition_en && (
+                    <p
+                      className="mt-2 font-editorial text-base leading-relaxed"
+                      style={{ color: 'var(--ink-soft)' }}
+                    >
+                      {activeCard.definition_en}
+                    </p>
+                  )}
+                  {activeCard.context_sentence && (
+                    <p
+                      className="mt-5 font-editorial text-sm italic leading-relaxed"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      “{highlightTerm(activeCard.context_sentence, activeCard.term)}”
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p
+                  className="mt-10 inline-flex items-center gap-1.5 text-xs"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Click card or press Space to reveal
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="mt-6 flex items-center justify-between">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            {MASTERY_ORDER.map((status, idx) => {
+              const active = activeCard.mastery === status;
+              return (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => {
+                    void updateMastery(activeCard.id, status);
+                    setRevealed(false);
+                    setCardIndex((i) => (i + 1) % filtered.length);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-all hover:opacity-85 cursor-pointer"
+                  style={{
+                    borderColor: active ? 'var(--accent)' : 'var(--border-strong)',
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface)',
+                    color: active ? 'var(--accent)' : 'var(--ink)',
+                  }}
+                >
+                  <span className="keycap">{idx + 1}</span>
+                  <span>{MASTERY_LABELS[status]}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-7 flex items-center justify-between">
             <button
               type="button"
               onClick={() => {
                 setRevealed(false);
                 setCardIndex((i) => (i - 1 + filtered.length) % filtered.length);
               }}
-              className="inline-flex items-center gap-1 rounded-full border px-4 py-2 text-sm cursor-pointer"
-              style={{ borderColor: 'var(--border)' }}
+              className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium cursor-pointer hover:opacity-80"
+              style={{
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--surface)',
+              }}
             >
               <ChevronLeft className="h-4 w-4" />
               Prev
             </button>
+
+            <div className="hidden sm:flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+              <span className="keycap">Space</span>
+              <span>flip</span>
+              <span className="ml-2 keycap">←</span>
+              <span className="keycap">→</span>
+              <span>navigate</span>
+            </div>
+
             <button
               type="button"
               onClick={() => {
                 setRevealed(false);
                 setCardIndex((i) => (i + 1) % filtered.length);
               }}
-              className="inline-flex items-center gap-1 rounded-full border px-4 py-2 text-sm cursor-pointer"
-              style={{ borderColor: 'var(--border)' }}
+              className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium cursor-pointer hover:opacity-80"
+              style={{
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--surface)',
+              }}
             >
               Next
               <ChevronRight className="h-4 w-4" />
