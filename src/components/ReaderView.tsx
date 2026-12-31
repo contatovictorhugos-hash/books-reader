@@ -163,7 +163,22 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [disableSlideAnim, setDisableSlideAnim] = useState(true);
-  const [turnPulse, setTurnPulse] = useState(0);
+  const [pageTurn, setPageTurn] = useState<{ id: number; dir: 'next' | 'prev' } | null>(null);
+  const turnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerPageFlip = useCallback((dir: 'next' | 'prev') => {
+    setPageTurn((prev) => ({ id: (prev?.id ?? 0) + 1, dir }));
+    if (turnTimerRef.current) clearTimeout(turnTimerRef.current);
+    turnTimerRef.current = setTimeout(() => {
+      setPageTurn(null);
+    }, 480);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (turnTimerRef.current) clearTimeout(turnTimerRef.current);
+    };
+  }, []);
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [finishPromptDismissed, setFinishPromptDismissed] = useState(false);
@@ -504,7 +519,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
     if (spreadIndex < totalSpreads - 1) {
       setDisableSlideAnim(false);
       setSpreadIndex((s) => s + 1);
-      setTurnPulse((p) => p + 1);
+      triggerPageFlip('next');
       recordPageTurn(isTwoPage ? 2 : 1);
     } else if (chapter.index < totalChapters - 1) {
       recordPageTurn(isTwoPage ? 2 : 1);
@@ -519,6 +534,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
     stopPageAudio,
     isTwoPage,
     recordPageTurn,
+    triggerPageFlip,
   ]);
 
   const goPrevPage = useCallback(() => {
@@ -528,11 +544,11 @@ export function ReaderView({ bookId }: { bookId: string }) {
     if (spreadIndex > 0) {
       setDisableSlideAnim(false);
       setSpreadIndex((s) => s - 1);
-      setTurnPulse((p) => p + 1);
+      triggerPageFlip('prev');
     } else if (chapter.index > 0) {
       void openChapter(chapter.index - 1, 1, true);
     }
-  }, [chapter, spreadIndex, openChapter, stopPageAudio]);
+  }, [chapter, spreadIndex, openChapter, stopPageAudio, triggerPageFlip]);
 
   const goPrevChapter = useCallback(() => {
     if (chapter && chapter.index > 0) {
@@ -882,20 +898,21 @@ export function ReaderView({ bookId }: { bookId: string }) {
             }
           >
             {isTwoPage && <div className="open-book-spine" aria-hidden="true" />}
-            {isTwoPage && turnPulse > 0 && (
-              <div
-                key={`turn-${turnPulse}`}
-                className="open-book-turn pointer-events-none absolute inset-0 z-[1] rounded-[inherit]"
-                style={{
-                  background:
-                    'linear-gradient(90deg, rgba(25,23,20,0.03) 0%, transparent 45%, transparent 55%, rgba(25,23,20,0.03) 100%)',
-                }}
-                aria-hidden="true"
-              />
+            {isTwoPage && pageTurn && (
+              <div className="open-book-turn-stage" aria-hidden="true">
+                <div
+                  key={`leaf-${pageTurn.id}`}
+                  className={`open-book-leaf ${
+                    pageTurn.dir === 'next' ? 'open-book-leaf-next' : 'open-book-leaf-prev'
+                  }`}
+                />
+              </div>
             )}
 
             <div
-              className="relative overflow-hidden"
+              className={`relative overflow-hidden ${
+                isTwoPage && pageTurn ? 'open-book-content-turn' : ''
+              }`}
               style={{
                 width: `${layout.innerWidth}px`,
                 height: `${layout.innerHeight}px`,
@@ -917,7 +934,9 @@ export function ReaderView({ bookId }: { bookId: string }) {
                   transform: `translate3d(-${spreadIndex * layout.stepPx}px, 0, 0)`,
                   transition: disableSlideAnim
                     ? 'none'
-                    : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    : isTwoPage
+                    ? 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
                 dangerouslySetInnerHTML={{ __html: decoratedChapterHtml }}
               />
