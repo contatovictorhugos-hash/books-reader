@@ -15,11 +15,18 @@ import {
   Volume2,
   Minus,
   Plus,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { EpubReaderEngine } from '@/lib/epub';
 import { extractLookupFromMouseUp, speakEnglish, type SelectedLookup } from '@/lib/selection';
+import {
+  getEnglishDisplayTerm,
+  getPortugueseDisplayTerm,
+  normalizeBookLanguage,
+} from '@/lib/srs';
 import {
   DEFAULT_PREFERENCES,
   applyThemeAttribute,
@@ -29,6 +36,7 @@ import {
 } from '@/lib/preferences';
 import { LookupPopover } from '@/components/LookupPopover';
 import type {
+  BookLanguage,
   BookRecord,
   LoadedChapter,
   ReaderFontFamily,
@@ -150,6 +158,8 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [vocabOpen, setVocabOpen] = useState(false);
   const [vocabScope, setVocabScope] = useState<'all' | 'chapter'>('all');
   const [headerHidden, setHeaderHidden] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [bookLang, setBookLang] = useState<BookLanguage>('en');
 
   const [lookup, setLookup] = useState<SelectedLookup | null>(null);
   const [bookVocab, setBookVocab] = useState<VocabEntry[]>([]);
@@ -180,6 +190,26 @@ export function ReaderView({ bookId }: { bookId: string }) {
       return next;
     });
   }, []);
+
+  const updateBookLanguage = useCallback(
+    async (nextLang: BookLanguage) => {
+      setBookLang(nextLang);
+      setBook((prev) => (prev ? { ...prev, language: nextLang } : prev));
+      setLookup(null);
+      if (!user) return;
+      try {
+        const supabase = getSupabaseClient();
+        await supabase
+          .from('books')
+          .update({ language: nextLang, updated_at: new Date().toISOString() })
+          .eq('id', bookId)
+          .eq('user_id', user.id);
+      } catch {
+        // Keep local language override active
+      }
+    },
+    [bookId, user]
+  );
 
   const loadBookVocab = useCallback(async () => {
     if (!user) return;
@@ -232,15 +262,20 @@ export function ReaderView({ bookId }: { bookId: string }) {
         restoringScrollRef.current = true;
 
         requestAnimationFrame(() => {
-          const maxScroll =
-            document.documentElement.scrollHeight - window.innerHeight;
-          const targetY = restoreScroll > 0 && maxScroll > 0 ? maxScroll * restoreScroll : 0;
-          window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
-          lastScrollYRef.current = targetY;
-          setScrollPct(restoreScroll);
-          setTimeout(() => {
-            restoringScrollRef.current = false;
-          }, 120);
+          requestAnimationFrame(() => {
+            const maxScroll =
+              document.documentElement.scrollHeight - window.innerHeight;
+            const targetY = restoreScroll > 0 && maxScroll > 0 ? maxScroll * restoreScroll : 0;
+            window.scrollTo({
+              top: targetY,
+              behavior: restoreScroll > 0.02 ? 'smooth' : ('instant' as ScrollBehavior),
+            });
+            lastScrollYRef.current = targetY;
+            setScrollPct(restoreScroll);
+            setTimeout(() => {
+              restoringScrollRef.current = false;
+            }, 350);
+          });
         });
 
         void persistProgress(loaded.index, restoreScroll, engine.chapterCount);
@@ -273,6 +308,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
         const record = bookData as BookRecord;
         if (!active) return;
         setBook(record);
+        setBookLang(normalizeBookLanguage(record.language));
 
         const { data: fileBlob, error: dlErr } = await supabase.storage
           .from('epubs')
@@ -350,21 +386,27 @@ export function ReaderView({ bookId }: { bookId: string }) {
       const count = engineRef.current.chapterCount;
       saveTimerRef.current = setTimeout(() => {
         void persistProgress(currentChapterIdx, ratio, count);
-      }, 1500);
+      }, 1200);
     };
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && chapter && engineRef.current) {
+    const flushProgress = () => {
+      if (chapter && engineRef.current) {
         const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
         const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 1;
         void persistProgress(chapter.index, ratio, engineRef.current.chapterCount);
       }
     };
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushProgress();
+    };
+
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', flushProgress);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', flushProgress);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [chapter, persistProgress, settingsOpen, tocOpen, vocabOpen, lookup]);
@@ -373,20 +415,47 @@ export function ReaderView({ bookId }: { bookId: string }) {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === 'Escape') {
-        setLookup(null);
-        setTocOpen(false);
+        if (lookup || tocOpen || settingsOpen || vocabOpen) {
+          setLookup(null);
+          setTocOpen(false);
+          setSettingsOpen(false);
+          setVocabOpen(false);
+        } else if (focusMode) {
+          setFocusMode(false);
+        }
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setTocOpen((v) => !v);
         setSettingsOpen(false);
         setVocabOpen(false);
-      } else if (e.key === 'ArrowLeft' && chapter && chapter.index > 0 && !lookup) {
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        setFocusMode((v) => !v);
+        setSettingsOpen(false);
+        setTocOpen(false);
+        setVocabOpen(false);
+      } else if (
+        e.key === 'ArrowLeft' &&
+        chapter &&
+        chapter.index > 0 &&
+        !lookup &&
+        !tocOpen &&
+        !settingsOpen &&
+        !vocabOpen
+      ) {
         void openChapter(chapter.index - 1, 0);
       } else if (
         e.key === 'ArrowRight' &&
         chapter &&
         engineRef.current &&
         chapter.index < engineRef.current.chapterCount - 1 &&
-        !lookup
+        !lookup &&
+        !tocOpen &&
+        !settingsOpen &&
+        !vocabOpen
       ) {
         void openChapter(chapter.index + 1, 0);
       }
@@ -394,7 +463,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chapter, lookup, openChapter]);
+  }, [chapter, lookup, tocOpen, settingsOpen, vocabOpen, focusMode, openChapter]);
 
   useEffect(() => {
     if (!lookup) return;
@@ -506,10 +575,12 @@ export function ReaderView({ bookId }: { bookId: string }) {
         />
       </div>
 
-      {/* Auto-hiding translucent header */}
+      {/* Auto-hiding translucent header (hidden completely in Focus Mode) */}
       <header
         className={`fixed left-0 right-0 top-0 z-30 border-b backdrop-blur-xl transition-all duration-300 ${
-          headerHidden ? '-translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+          headerHidden || focusMode
+            ? '-translate-y-full opacity-0 pointer-events-none'
+            : 'translate-y-0 opacity-100'
         }`}
         style={{
           borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
@@ -540,12 +611,31 @@ export function ReaderView({ bookId }: { bookId: string }) {
             <button
               type="button"
               onClick={() => {
+                setFocusMode((v) => !v);
+                setTocOpen(false);
+                setSettingsOpen(false);
+                setVocabOpen(false);
+              }}
+              aria-label="Toggle focus mode"
+              title="Focus mode (F)"
+              className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
+              style={{
+                backgroundColor: focusMode ? 'var(--surface-subtle)' : 'transparent',
+                color: 'var(--ink)',
+              }}
+            >
+              <Maximize2 className="h-4 w-4" strokeWidth={1.7} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setTocOpen(true);
                 setSettingsOpen(false);
                 setVocabOpen(false);
               }}
               aria-label="Open table of contents"
-              title="Table of contents"
+              title="Table of contents (T)"
               className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-80 cursor-pointer"
               style={{
                 backgroundColor: tocOpen ? 'var(--surface-subtle)' : 'transparent',
@@ -604,19 +694,43 @@ export function ReaderView({ bookId }: { bookId: string }) {
         </div>
       </header>
 
+      {/* Subtle floating Focus Mode exit control */}
+      {focusMode && (
+        <button
+          type="button"
+          onClick={() => setFocusMode(false)}
+          aria-label="Exit focus mode"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium backdrop-blur-md transition-opacity hover:opacity-100 opacity-75 cursor-pointer"
+          style={{
+            borderColor: 'var(--border-strong)',
+            backgroundColor: 'color-mix(in srgb, var(--surface) 88%, transparent)',
+            color: 'var(--ink)',
+            boxShadow: 'var(--shadow-card)',
+          }}
+        >
+          <Minimize2 className="h-3.5 w-3.5" />
+          <span>Exit focus</span>
+          <span className="keycap">F</span>
+        </button>
+      )}
+
       {/* Main reading canvas */}
-      <main className="flex-1 px-6 pb-24 pt-24 sm:px-12 sm:pt-28">
+      <main
+        className={`flex-1 px-6 sm:px-12 transition-[padding] duration-300 ${
+          focusMode ? 'pb-16 pt-16 sm:pt-20' : 'pb-24 pt-24 sm:pt-28'
+        }`}
+      >
         <div
           className="mx-auto transition-[max-width] duration-200"
           style={{ maxWidth: `${prefs.column_width}px` }}
         >
-          {chapter && (
+          {chapter && !focusMode && (
             <div
               className="mb-10 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-[11px]"
               style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
             >
               <span className="uppercase tracking-[0.18em]">
-                Chapter {chapter.index + 1} of {totalChapters}
+                Chapter {chapter.index + 1} of {totalChapters} · {bookLang.toUpperCase()}
               </span>
               <span className="font-editorial italic text-xs">
                 ~{readingMinutes} min read · Tap a word or select a phrase
@@ -644,7 +758,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
           )}
 
           {/* End-of-chapter review shortcut when words were saved here */}
-          {chapter && chapterVocab.length > 0 && (
+          {chapter && !focusMode && chapterVocab.length > 0 && (
             <div
               className="editorial-card mt-16 flex flex-col items-start justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center"
               style={{ borderColor: 'var(--border-strong)' }}
@@ -678,7 +792,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
             </div>
           )}
 
-          {chapter && (
+          {chapter && !focusMode && (
             <nav
               className="mt-12 flex items-center justify-between gap-4 border-t pt-8"
               style={{ borderColor: 'var(--border)' }}
@@ -764,6 +878,39 @@ export function ReaderView({ bookId }: { bookId: string }) {
             </div>
 
             <div className="flex-1 overflow-y-auto pt-5 space-y-6">
+              {/* Book Language Override (EN->PT / PT->EN) */}
+              <div>
+                <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
+                  Book Language &amp; Lookup Direction
+                </p>
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
+                >
+                  {([
+                    { id: 'en', label: 'EN → PT-BR' },
+                    { id: 'pt', label: 'PT-BR → EN' },
+                  ] as Array<{ id: BookLanguage; label: string }>).map((opt) => {
+                    const active = bookLang === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => void updateBookLanguage(opt.id)}
+                        className="rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--surface)' : 'transparent',
+                          color: active ? 'var(--accent)' : 'var(--muted)',
+                          boxShadow: active ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Theme cards */}
               <div>
                 <p className="mb-2 text-xs font-medium" style={{ color: 'var(--ink-soft)' }}>
@@ -1100,59 +1247,74 @@ export function ReaderView({ bookId }: { bookId: string }) {
                     : 'Tap any word or select a phrase while reading to build your notebook.'}
                 </p>
               ) : (
-                visibleDrawerVocab.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded-2xl border p-4"
-                    style={{
-                      borderColor: 'var(--border)',
-                      backgroundColor: 'var(--bg)',
-                    }}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-editorial text-lg font-medium leading-tight">
-                          {entry.term}
-                        </p>
-                        <p
-                          className="mt-0.5 text-sm font-medium not-italic"
-                          style={{ color: 'var(--accent)' }}
+                visibleDrawerVocab.map((entry) => {
+                  const englishTerm = getEnglishDisplayTerm(entry);
+                  const ptTerm = getPortugueseDisplayTerm(entry);
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-2xl border p-4"
+                      style={{
+                        borderColor: 'var(--border)',
+                        backgroundColor: 'var(--bg)',
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="mb-1 flex items-center gap-1.5">
+                            <span
+                              className="rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em]"
+                              style={{
+                                backgroundColor: 'var(--surface-subtle)',
+                                color: 'var(--ink-soft)',
+                              }}
+                            >
+                              {entry.direction === 'pt-en' ? 'PT→EN' : 'EN→PT'}
+                            </span>
+                          </div>
+                          <p className="font-editorial text-lg font-medium leading-tight">
+                            {englishTerm}
+                          </p>
+                          <p
+                            className="mt-0.5 text-sm font-medium not-italic"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {ptTerm}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Pronounce ${englishTerm} in English`}
+                          onClick={() => speakEnglish(englishTerm)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
+                          style={{
+                            borderColor: 'var(--border)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--ink)',
+                          }}
                         >
-                          {entry.translation_pt}
-                        </p>
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        aria-label={`Pronounce ${entry.term}`}
-                        onClick={() => speakEnglish(entry.term)}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
-                        style={{
-                          borderColor: 'var(--border)',
-                          backgroundColor: 'var(--surface)',
-                          color: 'var(--ink)',
-                        }}
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
+                      {entry.definition_en && (
+                        <p
+                          className="mt-1.5 text-xs not-italic leading-relaxed"
+                          style={{ color: 'var(--ink-soft)' }}
+                        >
+                          {entry.definition_en}
+                        </p>
+                      )}
+                      {entry.context_sentence && (
+                        <p
+                          className="mt-2.5 border-l-2 pl-2.5 text-xs not-italic leading-relaxed"
+                          style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+                        >
+                          “{entry.context_sentence}”
+                        </p>
+                      )}
                     </div>
-                    {entry.definition_en && (
-                      <p
-                        className="mt-1.5 text-xs not-italic leading-relaxed"
-                        style={{ color: 'var(--ink-soft)' }}
-                      >
-                        {entry.definition_en}
-                      </p>
-                    )}
-                    {entry.context_sentence && (
-                      <p
-                        className="mt-2.5 border-l-2 pl-2.5 text-xs not-italic leading-relaxed"
-                        style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
-                      >
-                        “{entry.context_sentence}”
-                      </p>
-                    )}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
             <div className="border-t p-4" style={{ borderColor: 'var(--border)' }}>
@@ -1170,10 +1332,11 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
       {lookup && chapter && (
         <LookupPopover
-          key={`${chapter.index}:${lookup.text}`}
+          key={`${chapter.index}:${bookLang}:${lookup.text}`}
           lookup={lookup}
           bookId={book.id}
           bookTitle={book.title}
+          bookLanguage={bookLang}
           chapterIndex={chapter.index}
           chapterTitle={chapter.title}
           alreadySaved={savedSet.has(lookup.text.toLowerCase())}
