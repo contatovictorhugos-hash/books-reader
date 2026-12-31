@@ -24,6 +24,7 @@ import {
   Search,
   SlidersHorizontal,
   Square,
+  Star,
   Volume2,
   X,
 } from 'lucide-react';
@@ -53,6 +54,7 @@ import {
   saveRemotePreferences,
 } from '@/lib/preferences';
 import { LookupPopover } from '@/components/LookupPopover';
+import { BookReviewModal } from '@/components/BookReviewModal';
 import type {
   BookLanguage,
   BookRecord,
@@ -218,6 +220,17 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const [ttsPaused, setTtsPaused] = useState(false);
   const [ttsRate, setTtsRate] = useState<0.75 | 1 | 1.25>(1);
 
+  // Finish prompt & review modal state
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [finishPromptDismissed, setFinishPromptDismissed] = useState(false);
+
+  // Reading session tracking refs (pages/chapters/minutes flushed to Supabase RPC)
+  const pendingPagesRef = useRef(0);
+  const pendingChaptersRef = useRef(0);
+  const visitedChaptersRef = useRef<Set<number>>(new Set());
+  const sessionTickRef = useRef<number>(0);
+  const activityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     applyThemeAttribute(prefs.theme);
   }, [prefs.theme]);
@@ -358,6 +371,39 @@ export function ReaderView({ bookId }: { bookId: string }) {
     };
   }, []);
 
+  const flushReadingActivity = useCallback(async () => {
+    if (!user) return;
+    const now = Date.now();
+    const last = sessionTickRef.current || now;
+    const elapsedMinutes = Math.min(10, Math.max(0, (now - last) / 60000));
+    sessionTickRef.current = now;
+
+    const pages = pendingPagesRef.current;
+    const chapters = pendingChaptersRef.current;
+    pendingPagesRef.current = 0;
+    pendingChaptersRef.current = 0;
+
+    if (pages === 0 && chapters === 0 && elapsedMinutes < 0.15) return;
+    try {
+      const supabase = getSupabaseClient();
+      await supabase.rpc('log_reading_activity', {
+        p_book_id: bookId,
+        p_pages: Math.min(50, pages),
+        p_chapters: Math.min(10, chapters),
+        p_minutes: Math.round(elapsedMinutes * 100) / 100,
+      });
+    } catch {
+      // Ignore transient tracking error
+    }
+  }, [bookId, user]);
+
+  const scheduleActivityFlush = useCallback(() => {
+    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+    activityTimerRef.current = setTimeout(() => {
+      void flushReadingActivity();
+    }, 3500);
+  }, [flushReadingActivity]);
+
   const loadBookVocab = useCallback(async () => {
     if (!user) return;
     const supabase = getSupabaseClient();
@@ -410,11 +456,18 @@ export function ReaderView({ bookId }: { bookId: string }) {
         const loaded = await engine.loadChapter(index);
         setChapter(loaded);
         setSpreadIndex(0);
+        if (!visitedChaptersRef.current.has(index)) {
+          visitedChaptersRef.current.add(index);
+          if (visitedChaptersRef.current.size > 1) {
+            pendingChaptersRef.current += 1;
+            scheduleActivityFlush();
+          }
+        }
       } finally {
         setChapterLoading(false);
       }
     },
-    [stopPageAudio]
+    [stopPageAudio, scheduleActivityFlush]
   );
 
   // Initial load
@@ -441,6 +494,17 @@ export function ReaderView({ bookId }: { bookId: string }) {
         if (!active) return;
         setBook(record);
         setBookLang(normalizeBookLanguage(record.language));
+        sessionTickRef.current = Date.now();
+
+        // Auto-transition want_to_read -> reading on first open
+        if ((record.reading_status ?? 'want_to_read') === 'want_to_read') {
+          setBook((prev) => (prev ? { ...prev, reading_status: 'reading' } : prev));
+          void supabase
+            .from('books')
+            .update({ reading_status: 'reading', updated_at: new Date().toISOString() })
+            .eq('id', bookId)
+            .eq('user_id', user.id);
+        }
 
         const { data: fileBlob, error: dlErr } = await supabase.storage
           .from('epubs')
@@ -488,10 +552,12 @@ export function ReaderView({ bookId }: { bookId: string }) {
       active = false;
       stopSpeech();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+      void flushReadingActivity();
       engineRef.current?.revokeAssetUrls();
       engineRef.current = null;
     };
-  }, [bookId, user, requestedChapterParam, openChapter, loadBookVocab]);
+  }, [bookId, user, requestedChapterParam, openChapter, loadBookVocab, flushReadingActivity]);
 
   const savedTermsKey = useMemo(
     () => bookVocab.map((v) => v.normalized_term).sort().join('|'),
@@ -575,9 +641,11 @@ export function ReaderView({ bookId }: { bookId: string }) {
       if (!chapter || !engineRef.current) return;
       const ratio = totalSpreads > 1 ? spreadIndex / (totalSpreads - 1) : 0;
       void persistProgress(chapter.index, ratio, engineRef.current.chapterCount);
+      void flushReadingActivity();
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') flush();
+      else sessionTickRef.current = Date.now();
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', flush);
@@ -585,7 +653,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', flush);
     };
-  }, [chapter, spreadIndex, totalSpreads, persistProgress]);
+  }, [chapter, spreadIndex, totalSpreads, persistProgress, flushReadingActivity]);
 
   const goNextPage = useCallback(() => {
     if (!chapter) return;
@@ -594,10 +662,22 @@ export function ReaderView({ bookId }: { bookId: string }) {
     if (spreadIndex < totalSpreads - 1) {
       setDisableSlideAnim(false);
       setSpreadIndex((s) => s + 1);
+      pendingPagesRef.current += isTwoPage ? 2 : 1;
+      scheduleActivityFlush();
     } else if (chapter.index < totalChapters - 1) {
+      pendingPagesRef.current += isTwoPage ? 2 : 1;
       void openChapter(chapter.index + 1, 0, false);
     }
-  }, [chapter, spreadIndex, totalSpreads, totalChapters, openChapter, stopPageAudio]);
+  }, [
+    chapter,
+    spreadIndex,
+    totalSpreads,
+    totalChapters,
+    openChapter,
+    stopPageAudio,
+    isTwoPage,
+    scheduleActivityFlush,
+  ]);
 
   const goPrevPage = useCallback(() => {
     if (!chapter) return;
@@ -802,6 +882,11 @@ export function ReaderView({ bookId }: { bookId: string }) {
   const canGoNextPage = chapter
     ? spreadIndex < totalSpreads - 1 || chapter.index < totalChapters - 1
     : false;
+  const isAtEndOfBook =
+    Boolean(chapter) &&
+    !chapterLoading &&
+    chapter!.index === totalChapters - 1 &&
+    spreadIndex === totalSpreads - 1;
 
   if (loading) {
     return (
@@ -1267,6 +1352,48 @@ export function ReaderView({ bookId }: { bookId: string }) {
             <span>Exit focus</span>
             <span className="keycap">F</span>
           </button>
+        )}
+
+        {/* Discreet end-of-book rating prompt */}
+        {isAtEndOfBook && !finishPromptDismissed && !ttsOpen && !focusMode && (
+          <div
+            role="status"
+            className="animate-popover-in absolute bottom-3 left-1/2 z-20 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border px-4 py-3 backdrop-blur-md"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--accent) 40%, var(--border-strong))',
+              backgroundColor: 'color-mix(in srgb, var(--surface) 96%, transparent)',
+              boxShadow: 'var(--shadow-lg)',
+            }}
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+                You reached the final page
+              </p>
+              <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                Mark finished & leave a quick rating?
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReviewOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)', color: '#FCFBF8' }}
+              >
+                <Star className="h-3 w-3" />
+                <span>Rate</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinishPromptDismissed(true)}
+                aria-label="Dismiss finish prompt"
+                className="rounded-full p-1 hover:opacity-75 cursor-pointer"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         )}
       </main>
 
@@ -2025,6 +2152,17 @@ export function ReaderView({ bookId }: { bookId: string }) {
           onClose={() => setLookup(null)}
           onSaved={() => {
             void loadBookVocab();
+          }}
+        />
+      )}
+      {reviewOpen && (
+        <BookReviewModal
+          book={book}
+          defaultStatus="finished"
+          onClose={() => setReviewOpen(false)}
+          onSaved={(updated) => {
+            setBook(updated);
+            setFinishPromptDismissed(true);
           }}
         />
       )}

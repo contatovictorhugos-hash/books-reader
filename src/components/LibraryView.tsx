@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Search, Trash2, X } from 'lucide-react';
+import { Search, Star, Trash2, X } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { EpubUploader } from '@/components/EpubUploader';
 import { WoodenBookshelf } from '@/components/WoodenBookshelf';
+import { BookReviewModal, deriveReadingStatus } from '@/components/BookReviewModal';
+import { ExportMenu } from '@/components/ExportMenu';
 import { normalizeBookLanguage } from '@/lib/srs';
-import type { BookRecord } from '@/types/reader';
+import type { BookRecord, ReadingStatus } from '@/types/reader';
 
 const COVER_PALETTES = [
   { bg: '#2F3E4E', band: '#F5EFE4', accent: '#C47A53', text: '#F5EFE4' },
@@ -106,12 +108,25 @@ function BookCover({ book }: { book: BookRecord }) {
   );
 }
 
+function formatVocabDensity(count: number, chapterCount: number): string {
+  const unit = count === 1 ? 'word' : 'words';
+  const perCh = Math.max(1, Math.round(count / Math.max(1, chapterCount)));
+  return `${count} ${unit} · ~${perCh}/ch`;
+}
+
+type StatusFilter = 'all' | ReadingStatus;
+type SortOption = 'recent' | 'rating' | 'title';
+
 export function LibraryView() {
   const { user } = useUserSession();
   const [books, setBooks] = useState<BookRecord[]>([]);
+  const [vocabCounts, setVocabCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('recent');
+  const [reviewingBook, setReviewingBook] = useState<BookRecord | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -121,12 +136,28 @@ export function LibraryView() {
       setLoading(true);
       try {
         const supabase = getSupabaseClient();
-        const { data, error } = await supabase
-          .from('books')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('last_read_at', { ascending: false, nullsFirst: false })
-          .order('created_at', { ascending: false });
+        const [{ data, error }, { data: vocabRows }] = await Promise.all([
+          supabase
+            .from('books')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('last_read_at', { ascending: false, nullsFirst: false })
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('vocab_entries')
+            .select('book_id')
+            .eq('user_id', user.id),
+        ]);
+
+        if (active && vocabRows) {
+          const map: Record<string, number> = {};
+          for (const row of vocabRows as Array<{ book_id: string | null }>) {
+            if (row.book_id) {
+              map[row.book_id] = (map[row.book_id] ?? 0) + 1;
+            }
+          }
+          setVocabCounts(map);
+        }
 
         if (!error && data && active) {
           const rows = data as BookRecord[];
@@ -167,15 +198,37 @@ export function LibraryView() {
     };
   }, [user]);
 
+  const statusCounts = useMemo(() => {
+    const counts = { all: books.length, reading: 0, want_to_read: 0, finished: 0 };
+    for (const b of books) {
+      counts[deriveReadingStatus(b)]++;
+    }
+    return counts;
+  }, [books]);
+
   const filteredBooks = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return books;
-    return books.filter(
-      (b) =>
+    const matched = books.filter((b) => {
+      if (statusFilter !== 'all' && deriveReadingStatus(b) !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         b.title.toLowerCase().includes(q) ||
         b.author.toLowerCase().includes(q)
-    );
-  }, [books, search]);
+      );
+    });
+
+    if (sortBy === 'title') {
+      return [...matched].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortBy === 'rating') {
+      return [...matched].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    }
+    return matched;
+  }, [books, search, statusFilter, sortBy]);
+
+  const hasActiveFilter = Boolean(search.trim()) || statusFilter !== 'all';
 
   const matchingIds = useMemo(
     () => new Set(filteredBooks.map((b) => b.id)),
@@ -325,48 +378,115 @@ export function LibraryView() {
               </h1>
             </div>
 
-            <EpubUploader
-              compact
-              onUploaded={(book) => setBooks((prev) => [book, ...prev])}
-            />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <ExportMenu books={books} />
+              <EpubUploader
+                compact
+                onUploaded={(book) => setBooks((prev) => [book, ...prev])}
+              />
+            </div>
           </div>
 
           {/* Search bar synced with shelf & grid */}
-          <div className="relative mt-6">
-            <Search
-              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
-              style={{ color: 'var(--muted)' }}
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search title or author…"
-              aria-label="Search library by title or author"
-              className="w-full rounded-full border py-2.5 pl-11 pr-10 text-sm outline-none transition-colors focus:border-[var(--accent)]"
-              style={{
-                borderColor: 'var(--border)',
-                backgroundColor: 'var(--surface)',
-                color: 'var(--ink)',
-              }}
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                aria-label="Clear search"
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 hover:opacity-75 cursor-pointer"
+          <div className="mt-6 space-y-3.5">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
                 style={{ color: 'var(--muted)' }}
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search title or author…"
+                aria-label="Search library by title or author"
+                className="w-full rounded-full border py-2.5 pl-11 pr-10 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+                style={{
+                  borderColor: 'var(--border)',
+                  backgroundColor: 'var(--surface)',
+                  color: 'var(--ink)',
+                }}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 hover:opacity-75 cursor-pointer"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+                {(
+                  [
+                    { id: 'all', label: 'All', count: statusCounts.all },
+                    { id: 'reading', label: 'Reading', count: statusCounts.reading },
+                    { id: 'want_to_read', label: 'Want to read', count: statusCounts.want_to_read },
+                    { id: 'finished', label: 'Finished', count: statusCounts.finished },
+                  ] as Array<{ id: StatusFilter; label: string; count: number }>
+                ).map((pill) => {
+                  const active = statusFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setStatusFilter(pill.id)}
+                      className="rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer"
+                      style={{
+                        borderColor: active ? 'var(--ink)' : 'var(--border)',
+                        backgroundColor: active ? 'var(--ink)' : 'var(--surface)',
+                        color: active ? 'var(--bg)' : 'var(--ink-soft)',
+                      }}
+                    >
+                      {pill.label}{' '}
+                      <span className="opacity-65 tabular-nums">{pill.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className="inline-flex self-start rounded-full border p-0.5 sm:self-auto"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+                role="group"
+                aria-label="Sort library"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+                {(
+                  [
+                    { id: 'recent', label: 'Recent' },
+                    { id: 'rating', label: 'Top rated' },
+                    { id: 'title', label: 'Title' },
+                  ] as Array<{ id: SortOption; label: string }>
+                ).map((opt) => {
+                  const active = sortBy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSortBy(opt.id)}
+                      className="rounded-full px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--surface-subtle)' : 'transparent',
+                        color: active ? 'var(--ink)' : 'var(--muted)',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* 1. Illustrated Vertical Wooden Bookshelf */}
           <WoodenBookshelf
             books={books}
-            matchingIds={search.trim() ? matchingIds : undefined}
+            matchingIds={hasActiveFilter ? matchingIds : undefined}
           />
 
           {/* 2. Kindle-style Grid */}
@@ -379,7 +499,7 @@ export function LibraryView() {
                 className="text-[11px] font-semibold uppercase tracking-[0.2em]"
                 style={{ color: 'var(--muted)' }}
               >
-                {search.trim() ? 'Search Results' : 'All Volumes'}
+                {hasActiveFilter ? 'Filtered Volumes' : 'All Volumes'}
               </h2>
               <span
                 className="font-editorial text-sm italic tabular-nums"
@@ -393,21 +513,24 @@ export function LibraryView() {
             {filteredBooks.length === 0 ? (
               <div className="editorial-card rounded-3xl px-6 py-14 text-center">
                 <p className="font-editorial text-2xl font-medium">
-                  No books match “{search}”
+                  No matching volumes
                 </p>
                 <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)' }}>
-                  Try searching with a different title or author name.
+                  Try adjusting your search query or status filter.
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                  }}
                   className="mt-5 rounded-full border px-4 py-2 text-xs font-medium cursor-pointer hover:border-[var(--accent)]"
                   style={{
                     borderColor: 'var(--border-strong)',
                     backgroundColor: 'var(--bg)',
                   }}
                 >
-                  Clear search
+                  Clear filters
                 </button>
               </div>
             ) : (
@@ -416,6 +539,9 @@ export function LibraryView() {
                   const pct = Math.round(
                     Math.max(0, Math.min(1, book.overall_progress)) * 100
                   );
+                  const status = deriveReadingStatus(book);
+                  const savedCount = vocabCounts[book.id] ?? 0;
+
                   return (
                     <article
                       key={book.id}
@@ -437,6 +563,45 @@ export function LibraryView() {
                         >
                           {book.author}
                         </p>
+
+                        {(typeof book.rating === 'number' && book.rating > 0) ||
+                        status === 'finished' ? (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {typeof book.rating === 'number' && book.rating > 0 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums"
+                                style={{ color: 'var(--accent)' }}
+                                aria-label={`Rated ${book.rating} out of 5`}
+                              >
+                                <Star
+                                  className="h-3 w-3"
+                                  style={{ fill: 'var(--accent)', color: 'var(--accent)' }}
+                                />
+                                {book.rating}
+                              </span>
+                            )}
+                            {status === 'finished' && (
+                              <span
+                                className="rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em]"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent)',
+                                }}
+                              >
+                                Finished
+                              </span>
+                            )}
+                          </div>
+                        ) : null}
+
+                        {savedCount > 0 && (
+                          <p
+                            className="mt-1.5 text-[11px] tabular-nums"
+                            style={{ color: 'var(--muted)' }}
+                          >
+                            {formatVocabDensity(savedCount, book.chapter_count)}
+                          </p>
+                        )}
                       </div>
 
                       <div className="mt-4 px-0.5">
@@ -453,7 +618,7 @@ export function LibraryView() {
                           />
                         </div>
                         <div
-                          className="mt-2.5 flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                          className="mt-2.5 flex items-center justify-between gap-1 text-[11px] tabular-nums"
                           style={{ color: 'var(--muted)' }}
                         >
                           <span className="truncate">
@@ -461,16 +626,41 @@ export function LibraryView() {
                               ? `${formatProgress(book.overall_progress)} read`
                               : `${book.chapter_count} ch · ${formatFileSize(book.file_size_bytes)}`}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleDelete(book)}
-                            disabled={deletingId === book.id}
-                            aria-label={`Remove ${book.title}`}
-                            className="shrink-0 rounded-full p-1 opacity-50 transition-opacity hover:opacity-100 cursor-pointer"
-                            style={{ color: 'var(--muted)' }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setReviewingBook(book)}
+                              aria-label={`Rate and review ${book.title}`}
+                              title="Rate & review"
+                              className="rounded-full p-1 opacity-60 transition-opacity hover:opacity-100 cursor-pointer"
+                              style={{
+                                color:
+                                  typeof book.rating === 'number' && book.rating > 0
+                                    ? 'var(--accent)'
+                                    : 'var(--muted)',
+                              }}
+                            >
+                              <Star
+                                className="h-3.5 w-3.5"
+                                style={{
+                                  fill:
+                                    typeof book.rating === 'number' && book.rating > 0
+                                      ? 'var(--accent)'
+                                      : 'transparent',
+                                }}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(book)}
+                              disabled={deletingId === book.id}
+                              aria-label={`Remove ${book.title}`}
+                              className="rounded-full p-1 opacity-50 transition-opacity hover:opacity-100 cursor-pointer"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </article>
@@ -480,6 +670,18 @@ export function LibraryView() {
             )}
           </section>
         </div>
+      )}
+
+      {reviewingBook && (
+        <BookReviewModal
+          book={reviewingBook}
+          onClose={() => setReviewingBook(null)}
+          onSaved={(updated) => {
+            setBooks((prev) =>
+              prev.map((b) => (b.id === updated.id ? updated : b))
+            );
+          }}
+        />
       )}
     </main>
   );

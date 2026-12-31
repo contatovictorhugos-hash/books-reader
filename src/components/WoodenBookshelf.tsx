@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { Star } from 'lucide-react';
 import { normalizeBookLanguage } from '@/lib/srs';
 import type { BookRecord } from '@/types/reader';
 
@@ -93,6 +94,19 @@ export function WoodenBookshelf({
             >
               {hoveredPct}%
             </span>
+            {typeof hoveredBook.rating === 'number' && hoveredBook.rating > 0 && (
+              <span
+                className="inline-flex shrink-0 items-center gap-0.5 font-semibold tabular-nums"
+                style={{ color: 'var(--accent)' }}
+                aria-label={`Rated ${hoveredBook.rating} out of 5`}
+              >
+                <Star
+                  className="h-3 w-3"
+                  style={{ fill: 'var(--accent)', color: 'var(--accent)' }}
+                />
+                {hoveredBook.rating}
+              </span>
+            )}
           </div>
         ) : (
           <p className="font-editorial text-xs italic" style={{ color: 'var(--muted)' }}>
