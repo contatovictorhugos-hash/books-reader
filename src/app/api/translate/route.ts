@@ -9,6 +9,27 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 40;
 const rateBuckets = new Map<string, number[]>();
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+
+function isOriginAllowed(req: NextRequest): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  const hosts = new Set<string>([
+    'books-reader-nu.vercel.app',
+    'localhost:3000',
+    '127.0.0.1:3000',
+  ]);
+  if (process.env.VERCEL_URL) hosts.add(process.env.VERCEL_URL);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    hosts.add(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  }
+  try {
+    return hosts.has(new URL(origin).host);
+  } catch {
+    return false;
+  }
+}
+
 function isRateLimited(userId: string): boolean {
   const now = Date.now();
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
@@ -300,6 +321,13 @@ async function fetchEnglishDefinition(rawWord: string): Promise<EnglishLookupRes
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isOriginAllowed(req)) {
+      return NextResponse.json(
+        { error: 'Forbidden origin.' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
     // 1. Require valid Supabase Auth JWT
     const authHeader = req.headers.get('authorization') ?? '';
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
@@ -308,7 +336,7 @@ export async function POST(req: NextRequest) {
     if (!accessToken) {
       return NextResponse.json(
         { error: 'Authentication required.' },
-        { status: 401 }
+        { status: 401, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -317,22 +345,29 @@ export async function POST(req: NextRequest) {
     if (userErr || !userData?.user) {
       return NextResponse.json(
         { error: 'Invalid or expired session.' },
-        { status: 401 }
+        { status: 401, headers: NO_STORE_HEADERS }
       );
     }
 
     if (isRateLimited(userData.user.id)) {
       return NextResponse.json(
         { error: 'Too many lookup requests. Please wait a moment.' },
-        { status: 429 }
+        { status: 429, headers: NO_STORE_HEADERS }
       );
     }
 
-    const parsedBody = await req.json();
+    const rawBody = await req.text();
+    if (rawBody.length > 4096) {
+      return NextResponse.json(
+        { error: 'Payload too large.' },
+        { status: 413, headers: NO_STORE_HEADERS }
+      );
+    }
+    const parsedBody = JSON.parse(rawBody);
     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
       return NextResponse.json(
         { error: 'Invalid request body.' },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
     const body = parsedBody as {
@@ -346,7 +381,7 @@ export async function POST(req: NextRequest) {
     if (!cleaned || cleaned.length > 200) {
       return NextResponse.json(
         { error: 'Please provide text between 1 and 200 characters.' },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -479,7 +514,7 @@ export async function POST(req: NextRequest) {
     if (!translationData) {
       return NextResponse.json(
         { error: 'Translation service temporarily unavailable.' },
-        { status: 502 }
+        { status: 502, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -528,6 +563,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('Translate API error:', err);
-    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid request.' },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
   }
 }

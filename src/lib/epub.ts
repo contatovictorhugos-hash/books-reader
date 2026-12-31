@@ -169,9 +169,31 @@ interface ParsedPackage {
   toc: TocItem[];
 }
 
+const MAX_EPUB_UNCOMPRESSED_BYTES = 120 * 1024 * 1024;
+const MAX_EPUB_ENTRY_COUNT = 5000;
+
 async function parseEpubPackage(input: File | ArrayBuffer): Promise<ParsedPackage> {
   const buffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
   const zip = await JSZip.loadAsync(buffer);
+
+  // Basic zip-bomb guard using ZIP central directory metadata
+  const entryKeys = Object.keys(zip.files);
+  if (entryKeys.length > MAX_EPUB_ENTRY_COUNT) {
+    throw new Error('Invalid EPUB: archive contains too many entries.');
+  }
+  let declaredBytes = 0;
+  for (const key of entryKeys) {
+    const entry = zip.files[key] as JSZip.JSZipObject & {
+      _data?: { uncompressedSize?: number };
+    };
+    const sz = entry?._data?.uncompressedSize;
+    if (typeof sz === 'number' && sz > 0) {
+      declaredBytes += sz;
+      if (declaredBytes > MAX_EPUB_UNCOMPRESSED_BYTES) {
+        throw new Error('Invalid EPUB: uncompressed archive exceeds safety limit.');
+      }
+    }
+  }
 
   // 1. Locate OPF package via META-INF/container.xml
   const containerFile = getZipFile(zip, 'META-INF/container.xml');

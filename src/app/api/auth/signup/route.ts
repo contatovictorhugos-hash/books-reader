@@ -2,18 +2,25 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
 
-const ALLOWED_HOSTS = new Set([
-  'books-reader-nu.vercel.app',
-  'localhost:3000',
-  '127.0.0.1:3000',
-]);
+function buildAllowedHosts(): Set<string> {
+  const hosts = new Set<string>([
+    'books-reader-nu.vercel.app',
+    'localhost:3000',
+    '127.0.0.1:3000',
+  ]);
+  if (process.env.VERCEL_URL) hosts.add(process.env.VERCEL_URL);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    hosts.add(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  }
+  return hosts;
+}
 
 function isOriginAllowed(req: NextRequest): boolean {
   const origin = req.headers.get('origin');
   if (!origin) return true; // Non-browser clients / same-origin
   try {
     const parsed = new URL(origin);
-    return ALLOWED_HOSTS.has(parsed.host) || parsed.host.endsWith('.vercel.app');
+    return buildAllowedHosts().has(parsed.host);
   } catch {
     return false;
   }

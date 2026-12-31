@@ -47,58 +47,75 @@ interface UserSessionContextValue {
 
 const UserSessionContext = createContext<UserSessionContextValue | null>(null);
 
+const inFlightProfiles = new Map<string, Promise<ReaderUser>>();
+
 async function fetchOrCreateProfile(
   userId: string,
   email: string,
   fallbackName?: string
 ): Promise<ReaderUser> {
-  const supabase = getSupabaseClient();
-  const { data: existing } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle();
+  const pending = inFlightProfiles.get(userId);
+  if (pending) return pending;
 
-  if (existing) {
+  const task = (async (): Promise<ReaderUser> => {
+    const supabase = getSupabaseClient();
+    const { data: existing } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (existing) {
+      return {
+        id: existing.id,
+        email,
+        name: existing.name,
+        avatar_color: existing.avatar_color,
+        created_at: existing.created_at,
+        updated_at: existing.updated_at,
+      };
+    }
+
+    const name = (fallbackName ?? email.split('@')[0] ?? 'Reader').slice(0, 60);
+    const { data: created, error } = await supabase
+      .from('profiles')
+      .upsert(
+        {
+          id: userId,
+          name,
+          avatar_color: pickAvatarColor(name),
+        },
+        { onConflict: 'id' }
+      )
+      .select('*')
+      .single();
+
+    if (error || !created) {
+      return {
+        id: userId,
+        email,
+        name,
+        avatar_color: pickAvatarColor(name),
+        created_at: new Date().toISOString(),
+      };
+    }
+
     return {
-      id: existing.id,
+      id: created.id,
       email,
-      name: existing.name,
-      avatar_color: existing.avatar_color,
-      created_at: existing.created_at,
-      updated_at: existing.updated_at,
+      name: created.name,
+      avatar_color: created.avatar_color,
+      created_at: created.created_at,
+      updated_at: created.updated_at,
     };
+  })();
+
+  inFlightProfiles.set(userId, task);
+  try {
+    return await task;
+  } finally {
+    inFlightProfiles.delete(userId);
   }
-
-  const name = (fallbackName ?? email.split('@')[0] ?? 'Reader').slice(0, 60);
-  const { data: created, error } = await supabase
-    .from('profiles')
-    .insert({
-      id: userId,
-      name,
-      avatar_color: pickAvatarColor(name),
-    })
-    .select('*')
-    .single();
-
-  if (error || !created) {
-    return {
-      id: userId,
-      email,
-      name,
-      avatar_color: pickAvatarColor(name),
-      created_at: new Date().toISOString(),
-    };
-  }
-
-  return {
-    id: created.id,
-    email,
-    name: created.name,
-    avatar_color: created.avatar_color,
-    created_at: created.created_at,
-    updated_at: created.updated_at,
-  };
 }
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
@@ -243,7 +260,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     const supabase = getSupabaseClient();
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) {
+      // Ensure local state is still cleared even if server session was already invalidated
+      setAccessToken(null);
+      setUser(null);
+      return;
+    }
     setAccessToken(null);
     setUser(null);
   }, []);
