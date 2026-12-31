@@ -296,7 +296,7 @@ export function LibraryView() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search your library by title or author…"
+              placeholder="Search title or author…"
               aria-label="Search library by title or author"
               className="w-full rounded-full border py-2.5 pl-11 pr-10 text-sm outline-none transition-colors focus:border-[var(--accent)]"
               style={{

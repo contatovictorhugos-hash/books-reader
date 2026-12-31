@@ -513,7 +513,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
         }`}
         style={{
           borderColor: 'color-mix(in srgb, var(--border) 75%, transparent)',
-          backgroundColor: 'color-mix(in srgb, var(--bg) 86%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--bg) 96%, transparent)',
         }}
       >
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
