@@ -17,7 +17,7 @@ A minimalist, invite-only `.epub` reading room designed for active English and P
 
 - **Library & Bookshelf**
   - Illustrated vertical wooden bookshelf + Kindle-style cover grid.
-  - Drag-and-drop `.epub` upload (EPUB 2 & 3, sanitized client-side) plus a curated starter menu of 4 short English classics (*Free classics*) with duplicate detection and a *Surprise me* picker.
+  - Drag-and-drop `.epub` upload (EPUB 2 & 3, sanitized client-side) plus **Project Gutenberg** public-domain search/import (`EN`/`PT`) via `/api/catalog` with offline starter excerpts as fallback.
   - Reading status (`Want to read`, `Reading`, `Finished`), 1–5 star ratings, short reviews, search, filters, sorting, and per-book vocabulary density.
   - Export library to **Goodreads (.csv)** and vocabulary to **Anki / CSV** with formula-injection neutralization.
 - **Paginated Reader (`/read/[id]`)**
@@ -62,6 +62,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-supabase-anon-key>
 
 # Optional — enables "Explain in context" AI notes
 GEMINI_API_KEY=<optional-gemini-api-key>
+# Optional comma-separated fallback model pool (tried in order)
+GEMINI_MODELS=gemini-2.5-flash,gemini-2.5-flash-lite,gemini-2.0-flash,gemini-2.0-flash-lite
 OPENAI_API_KEY=<optional-openai-api-key>
 ```
 
@@ -70,6 +72,9 @@ OPENAI_API_KEY=<optional-openai-api-key>
 Available scripts:
 - `npm run dev` — start local Next.js dev server.
 - `npm run lint` — run ESLint checks.
+- `npm run typecheck` — run strict TypeScript check (`tsc --noEmit`).
+- `npm test` — run Vitest unit tests.
+- `npm run test:e2e` — run Playwright smoke tests (`desktop` and `mobile`).
 - `npm run build` — verify TypeScript compilation and production bundle.
 - `npm run start` — serve the production build locally.
 
@@ -81,7 +86,7 @@ Available scripts:
 flowchart LR
   U["Browser Client<br/>Next.js App Router + React 19"]
   EPUB["Client-Side EPUB Engine<br/>JSZip + DOMPurify"]
-  API["Next.js API Routes<br/>/api/translate, /api/explain, /api/auth/signup"]
+  API["Next.js API Routes<br/>/api/translate, /api/explain, /api/catalog, /api/auth/signup"]
   SB_AUTH["Supabase Auth + Edge Function<br/>(invite-only signup trigger)"]
   SB_DB["Supabase Postgres<br/>(RLS by auth.uid())"]
   SB_ST["Supabase Storage<br/>(private epubs & covers buckets)"]

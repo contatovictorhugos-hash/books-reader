@@ -7,43 +7,44 @@ Planned improvements for **Index**, focused first on maintainability, reliabilit
 ## Next Week — Engineering & Core Polish
 
 ### 1. Break Up the Reader Monolith
-- [ ] Decompose `src/components/ReaderView.tsx` into focused modules:
-  - `usePageAudio` (sentence-chunked TTS, rate/voice handling, progress)
-  - `useBookSearch` (debounced full-book search state and navigation)
-  - `useReadingActivity` (page/chapter/time tracking, retryable flush)
-  - `ReaderToolbar` and `ReaderFooter`
-  - `ReaderDrawers` (TOC, Reading Studio, Search, Book Vocabulary)
-- [ ] Surface subtle sync feedback (`Sync pending / retry`) instead of swallowing save errors silently in progress and reading-session updates.
+- [x] Decompose `src/components/ReaderView.tsx` into focused modules:
+  - `src/hooks/usePageAudio.ts` (sentence-chunked TTS, rate/voice handling, progress)
+  - `src/hooks/useBookSearch.ts` (debounced full-book search state and navigation)
+  - `src/hooks/useReadingActivity.ts` (page/chapter/time tracking, retryable flush)
+  - `src/components/reader/ReaderToolbar.tsx` and `src/components/reader/ReaderFooter.tsx`
+  - `src/components/reader/ReaderDrawers.tsx` (TOC, Reading Studio, Search, Book Vocabulary)
+  - `src/components/reader/ReaderTtsBar.tsx` (floating TTS bar + voice guidance)
+- [x] Surface subtle sync feedback (`Sync pending / retry`) instead of swallowing save errors silently in progress and reading-session updates.
 
 ### 2. Automated Tests & CI Pipeline
-- [ ] Add unit tests (Vitest) for pure logic:
+- [x] Add unit tests (Vitest) for pure logic:
   - `export-csv.ts` (RFC-4180 quoting & formula-injection neutralization)
   - `srs.ts` (interval progression & due-date checks)
   - `selection.ts` (`splitIntoSpeechChunks`, `scoreVoice`, term cleanup)
   - `epub.ts` (`detectBookLanguage`, path resolution)
-- [ ] Add a minimal smoke/E2E test suite (Playwright) covering login gate, Library filters, `/stats`, `/vocabulary` Context Quiz, and pagination overflow at `1280×800` and `390×844`.
-- [ ] Set up a GitHub Actions CI workflow running `npm run lint`, typecheck, unit tests, and `npm run build` on every push and PR.
-- [ ] Add a lightweight scheduled keep-alive check so the Supabase Free project does not pause after 7 days of inactivity.
+  - `gemini-pool.ts` (`parseGeminiModelPool`, fallback chain & early auth stop)
+- [x] Add a minimal smoke/E2E test suite (Playwright) covering login gate, `/stats`, `/vocabulary`, auth tabs, and overflow checks at `1280×800` and `390×844`.
+- [x] Set up a GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `lint`, `typecheck`, unit tests, `build`, and Playwright smoke tests on every push and PR.
+- [x] Add a lightweight scheduled keep-alive check (`.github/workflows/supabase-keepalive.yml`) so the Supabase Free project does not pause after 7 days of inactivity.
 
 ### 3. Free AI API Keys & Gemini Model Pool
-- [ ] Replace the hardcoded `gemini-2.5-flash` model in `src/app/api/explain/route.ts` with a configurable **Gemini model pool** (`GEMINI_MODELS`, comma-separated list) using a single `GEMINI_API_KEY`.
-- [ ] Try each Gemini model in order and automatically fall back to the next on `429`, `5xx`, timeout, or deprecated/unavailable model errors.
-- [ ] Return which model responded (without exposing secrets) and log failures cleanly for debugging.
+- [x] Replace the hardcoded `gemini-2.5-flash` model in `src/app/api/explain/route.ts` with a configurable **Gemini model pool** (`GEMINI_MODELS`, comma-separated list) using a single `GEMINI_API_KEY`.
+- [x] Try each Gemini model in order and automatically fall back to the next on `429`, `5xx`, timeout, or deprecated/unavailable model errors.
+- [x] Return which model responded (without exposing secrets) and log failures cleanly for debugging.
 - [ ] Keep optional Groq / OpenRouter support only if a second provider is ever needed later.
-- [ ] Document setup clearly without exposing keys in git or logs.
+- [x] Document setup clearly without exposing keys in git or logs.
 
 ### 4. Reader Voice & Audio Experience
-- [ ] Improve in-app guidance for unlocking better local/browser voices (macOS *Enhanced/Premium* downloads and Edge *Natural* voices), noting that browsers cannot install OS voices automatically.
+- [x] Improve in-app guidance for unlocking better local/browser voices (macOS *Enhanced/Premium* downloads and Edge *Natural* voices), noting that browsers cannot install OS voices automatically.
 - [ ] Evaluate optional external cloud TTS only if consistent cross-device voice quality becomes a priority.
 
 ### 5. Open Book Mode Page-Turn & Touch Polish
-- [ ] Refine Open Book two-page spread transitions (smoother page flip/crossfade, spine lighting contrast across `Paper`, `Sepia`, and `Night`).
-- [ ] Add horizontal **touch/swipe gestures** on mobile and tablet to turn pages naturally.
-- [ ] Replace condensed `Free classics` excerpts with full public-domain **Project Gutenberg** integration via the **Gutendex API** (`en` / `pt` search and filtering):
+- [x] Refine Open Book two-page spread transitions (smoother non-remounting page turn veil, spine lighting contrast across `Paper`, `Sepia`, and `Night`).
+- [x] Add horizontal **touch/swipe gestures** on mobile and tablet to turn pages naturally.
+- [x] Replace condensed `Free classics` excerpts with full public-domain **Project Gutenberg** integration via the **Gutendex API** (`en` / `pt` search and filtering):
   - Proxy search and `.epub` downloads through a server-side Vercel route (`/api/catalog`) to avoid CORS and keep strict CSP (`connect-src 'self' https://*.supabase.co`).
-  - Prevent **SSRF** by accepting only a numeric `gutenberg_id` and building URLs server-side against an allowlist (`www.gutenberg.org`).
-  - Store raster covers in the private `covers` bucket (or use the typographic fallback) to stay compatible with `img-src`.
-  - Reuse the existing safe EPUB import pipeline (`parseEpubMetadata`, zip-bomb guard, `DOMPurify`) with short search caching and graceful fallback for Gutendex slowness/downtime.
+  - Prevent **SSRF** by accepting only a numeric `gutenberg_id` and building URLs server-side against an allowlist (`www.gutenberg.org`) with manual redirect verification and ZIP magic-byte checks.
+  - Reuse the existing safe EPUB import pipeline (`parseEpubMetadata`, zip-bomb guard, `DOMPurify`, private `covers`/`epubs` buckets) with short search caching and offline built-in excerpts fallback for Gutendex slowness/downtime.
 
 ---
 
