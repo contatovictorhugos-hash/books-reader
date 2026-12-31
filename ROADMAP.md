@@ -41,16 +41,30 @@ Planned improvements for **Index**, focused first on maintainability, reliabilit
 ### 5. Open Book Mode Page-Turn & Touch Polish
 - [x] Refine Open Book two-page spread transitions (smoother non-remounting page turn veil, spine lighting contrast across `Paper`, `Sepia`, and `Night`).
 - [x] Add horizontal **touch/swipe gestures** on mobile and tablet to turn pages naturally.
-- [x] Replace condensed `Free classics` excerpts with full public-domain **Project Gutenberg** integration via the **Gutendex API** (`en` / `pt` search and filtering):
+- [x] Replace condensed `Free classics` excerpts with full public-domain **Project Gutenberg** integration via the official **OPDS search feed** (`en` / `pt` search and filtering):
   - Proxy search and `.epub` downloads through a server-side Vercel route (`/api/catalog`) to avoid CORS and keep strict CSP (`connect-src 'self' https://*.supabase.co`).
   - Prevent **SSRF** by accepting only a numeric `gutenberg_id` and building URLs server-side against an allowlist (`www.gutenberg.org`) with manual redirect verification and ZIP magic-byte checks.
-  - Reuse the existing safe EPUB import pipeline (`parseEpubMetadata`, zip-bomb guard, `DOMPurify`, private `covers`/`epubs` buckets) with short search caching and offline built-in excerpts fallback for Gutendex slowness/downtime.
+  - Reuse the existing safe EPUB import pipeline (`parseEpubMetadata`, zip-bomb guard, `DOMPurify`, private `covers`/`epubs` buckets) with short search caching and offline built-in excerpts fallback.
 
 ---
 
-## Later — Product Differentiators
+## Up Next — Physical Book Feel & 5 New Features
 
-- [ ] **Author / Book Linguistic Profile:** cross `vocab_entries` density per chapter with personal star ratings to measure reading friction by author.
-- [ ] **Pre-Chapter Warm-Up:** optional 60-second review of 5 saved words from the current book before starting the next chapter.
-- [ ] **Word Recurrence Cues:** discreet notice when a previously saved word reappears later in the same book.
+### Physical Page-Turn Experience (High Priority)
+- [ ] **Real physical book page-curl in Open Book mode:** the CSS multi-column `translate3d` slide + overlay leaf does **not** feel like turning a real paper page. Redesign the Open Book spread to render discrete front/back page surfaces with genuine physical page-turn mechanics:
+  - Evaluate a dedicated page-curl engine (e.g., `page-flip` / `react-pageflip`) or build a custom DOM snapshot + 3D folded-sheet renderer that carries the **actual live text** on both faces of the turning page.
+  - Support corner-drag / grab-to-flip gestures on desktop mouse and touch, curved spine shadow across the underlying spread, subtle page-stack edge thickness, and smooth forward/backward flipping across `Paper`, `Sepia`, and `Night` themes.
+  - Preserve click-to-lookup, phrase selection, saved-word highlights, keyboard navigation (`←`/`→`), and exact page resume.
+
+### 5 Planned Features
+- [ ] **1. Highlights, Margin Notes & Quote Cards:** select and save memorable passages with optional personal notes, browse them per book or in a dedicated Quotes view, and export clean minimalist quote cards (image/markdown) without breaking the quiet editorial aesthetic.
+- [ ] **2. Pre-Chapter Warm-Up:** before opening a new chapter, offer an optional 60-second warm-up reviewing up to 5 previously saved `Learning`/`Reviewing` words from that same book to prime comprehension.
+- [ ] **3. Word Recurrence Cues:** detect when a saved word reappears later in the book and show a subtle inline cue (and optional mastery bump) so repeated literary encounters reinforce memory naturally.
+- [ ] **4. Author / Book Linguistic Profile:** cross `vocab_entries` density per chapter, reading time, and personal star ratings in `/stats` to reveal which authors challenge your English the most—and which ones flow effortlessly.
+- [ ] **5. Reading Goals & Offline PWA Sync Queue:** set a light daily/weekly reading goal (pages or minutes) on `/stats`, cache active chapters locally for offline reading (flights/commutes), and queue progress + saved words to sync automatically once back online.
+
+---
+
+## Later — Infrastructure
+
 - [ ] **Persistent Rate Limiting:** move serverless in-memory rate limits to Redis/Upstash if the app opens to a larger audience.
