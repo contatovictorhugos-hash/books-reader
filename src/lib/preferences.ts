@@ -7,6 +7,7 @@ const LEGACY_STORAGE_KEY = 'folio-reader-prefs-v1';
 export const DEFAULT_PREFERENCES: ReaderPreferences = {
   id: 'default',
   theme: 'light',
+  reading_mode: 'kindle',
   font_size: 19,
   line_height: 1.75,
   column_width: 680,
@@ -24,6 +25,7 @@ export function loadLocalPreferences(): ReaderPreferences {
     return {
       ...DEFAULT_PREFERENCES,
       ...parsed,
+      reading_mode: parsed.reading_mode === 'book' ? 'book' : 'kindle',
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -59,6 +61,7 @@ export async function fetchRemotePreferences(userId?: string | null): Promise<Re
     const prefs: ReaderPreferences = {
       id: data.user_id,
       theme: data.theme,
+      reading_mode: data.reading_mode === 'book' ? 'book' : 'kindle',
       font_size: data.font_size,
       line_height: data.line_height,
       column_width: data.column_width,
@@ -84,6 +87,7 @@ export async function saveRemotePreferences(
       {
         user_id: userId,
         theme: prefs.theme,
+        reading_mode: prefs.reading_mode,
         font_size: prefs.font_size,
         line_height: prefs.line_height,
         column_width: prefs.column_width,

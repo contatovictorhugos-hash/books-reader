@@ -83,15 +83,32 @@ export interface TranslationResult {
 
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 export type ReaderFontFamily = 'serif' | 'georgia' | 'sans';
+export type ReadingMode = 'kindle' | 'book';
 
 export interface ReaderPreferences {
   id: string;
   theme: ReaderTheme;
+  reading_mode: ReadingMode;
   font_size: number;
   line_height: number;
   column_width: number;
   font_family: ReaderFontFamily;
   updated_at?: string;
+}
+
+export interface BookSearchResult {
+  chapterIndex: number;
+  chapterTitle: string;
+  snippet: string;
+  matchText: string;
+  charRatio: number;
+}
+
+export interface ContextExplanationResult {
+  explanation: string;
+  example: string | null;
+  available: boolean;
+  provider: string;
 }
 
 export interface ParsedEpub {
