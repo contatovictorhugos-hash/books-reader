@@ -243,7 +243,7 @@ export function LookupPopover({
         data-lookup-popover="true"
         role="dialog"
         aria-label={`Lookup ${lookup.text}`}
-        className={`fixed z-50 w-full bottom-0 left-0 right-0 rounded-t-3xl border p-6 sm:w-[370px] sm:bottom-auto sm:right-auto sm:rounded-2xl sm:p-5 ${
+        className={`fixed z-50 w-full bottom-0 left-0 right-0 max-h-[82svh] overflow-y-auto rounded-t-3xl border p-6 sm:w-[370px] sm:max-h-[calc(100svh-88px)] sm:bottom-auto sm:right-auto sm:rounded-2xl sm:p-5 ${
           isDesktop && placeAbove ? 'animate-popover-in-above' : 'animate-popover-in'
         }`}
         style={{
