@@ -1,3 +1,6 @@
+export type BookLanguage = 'en' | 'pt';
+export type VocabDirection = 'en-pt' | 'pt-en';
+
 export interface ReaderUser {
   id: string;
   name: string;
@@ -20,7 +23,7 @@ export interface BookRecord {
   user_id: string | null;
   title: string;
   author: string;
-  language: string;
+  language: BookLanguage | string;
   description: string | null;
   cover_path: string | null;
   cover_url: string | null;
@@ -48,6 +51,7 @@ export interface VocabEntry {
   term: string;
   normalized_term: string;
   is_phrase: boolean;
+  direction: VocabDirection;
   translation_pt: string;
   definition_en: string | null;
   phonetic: string | null;
@@ -55,6 +59,8 @@ export interface VocabEntry {
   context_sentence: string;
   notes: string;
   mastery: MasteryStatus;
+  interval_days: number;
+  next_review_at: string;
   created_at: string;
 }
 
@@ -62,6 +68,10 @@ export interface TranslationResult {
   term: string;
   normalizedTerm: string;
   isPhrase: boolean;
+  direction: VocabDirection;
+  sourceLang: BookLanguage;
+  targetLang: BookLanguage;
+  translatedText: string;
   translationPt: string;
   definitionEn: string | null;
   phonetic: string | null;
@@ -87,7 +97,7 @@ export interface ReaderPreferences {
 export interface ParsedEpub {
   title: string;
   author: string;
-  language: string;
+  language: BookLanguage;
   description: string | null;
   coverBlob: Blob | null;
   coverMimeType: string | null;
