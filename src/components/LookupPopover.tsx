@@ -160,11 +160,16 @@ export function LookupPopover({
         .eq('book_id', bookId)
         .maybeSingle();
 
+      const isPhraseEntry = result.isPhrase || /\s/.test(result.term.trim());
+      const entryKind = isPhraseEntry ? 'phrase' : 'word';
+
       if (existing) {
         const { error: updateErr } = await supabase
           .from('vocab_entries')
           .update({
             term: result.term,
+            is_phrase: isPhraseEntry,
+            entry_kind: entryKind,
             direction,
             translation_pt: translatedText,
             definition_en: result.definitionEn,
@@ -186,7 +191,8 @@ export function LookupPopover({
           chapter_index: chapterIndex,
           term: result.term,
           normalized_term: result.normalizedTerm,
-          is_phrase: result.isPhrase,
+          is_phrase: isPhraseEntry,
+          entry_kind: entryKind,
           direction,
           translation_pt: translatedText,
           definition_en: result.definitionEn,

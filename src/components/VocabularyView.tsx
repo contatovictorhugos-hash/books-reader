@@ -13,10 +13,13 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowUpRight,
+  Sparkles,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { speakEnglish } from '@/lib/selection';
+import { ContextQuiz } from '@/components/ContextQuiz';
+import { ExportMenu } from '@/components/ExportMenu';
 import {
   computeNextReview,
   formatReviewDue,
@@ -25,7 +28,7 @@ import {
   isDueForReview,
   previewNextIntervalDays,
 } from '@/lib/srs';
-import type { MasteryStatus, VocabEntry } from '@/types/reader';
+import type { MasteryStatus, VocabEntry, VocabKind } from '@/types/reader';
 
 const MASTERY_LABELS: Record<MasteryStatus, string> = {
   learning: 'Learning',
@@ -61,7 +64,8 @@ export function VocabularyView() {
   const [search, setSearch] = useState('');
   const [bookFilter, setBookFilter] = useState<string>('all');
   const [masteryFilter, setMasteryFilter] = useState<'all' | MasteryStatus>('all');
-  const [mode, setMode] = useState<'list' | 'flashcards'>('list');
+  const [kindFilter, setKindFilter] = useState<'all' | VocabKind>('all');
+  const [mode, setMode] = useState<'list' | 'flashcards' | 'quiz'>('list');
 
   const [cardIndex, setCardIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
@@ -104,13 +108,17 @@ export function VocabularyView() {
     let reviewing = 0;
     let mastered = 0;
     let due = 0;
+    let words = 0;
+    let phrases = 0;
     for (const e of entries) {
       if (e.mastery === 'mastered') mastered++;
       else if (e.mastery === 'reviewing') reviewing++;
       else learning++;
       if (isDueForReview(e)) due++;
+      if (e.entry_kind === 'phrase' || e.is_phrase) phrases++;
+      else words++;
     }
-    return { total: entries.length, learning, reviewing, mastered, due };
+    return { total: entries.length, learning, reviewing, mastered, due, words, phrases };
   }, [entries]);
 
   const filtered = useMemo(() => {
@@ -118,6 +126,9 @@ export function VocabularyView() {
     return entries.filter((e) => {
       if (bookFilter !== 'all' && e.book_id !== bookFilter) return false;
       if (masteryFilter !== 'all' && e.mastery !== masteryFilter) return false;
+      const isPhraseEntry = e.entry_kind === 'phrase' || e.is_phrase;
+      if (kindFilter === 'word' && isPhraseEntry) return false;
+      if (kindFilter === 'phrase' && !isPhraseEntry) return false;
       if (!q) return true;
       return (
         e.term.toLowerCase().includes(q) ||
@@ -125,7 +136,7 @@ export function VocabularyView() {
         e.context_sentence.toLowerCase().includes(q)
       );
     });
-  }, [entries, search, bookFilter, masteryFilter]);
+  }, [entries, search, bookFilter, masteryFilter, kindFilter]);
 
   // Prioritize due cards first in Flashcards SRS review queue
   const flashcardQueue = useMemo(() => {
@@ -159,6 +170,29 @@ export function VocabularyView() {
           interval_days: intervalDays,
           next_review_at: nextReviewAt,
         })
+        .eq('id', entry.id)
+        .eq('user_id', user.id);
+    },
+    [user]
+  );
+
+  const toggleEntryKind = useCallback(
+    async (entry: VocabEntry) => {
+      if (!user) return;
+      const currentlyPhrase = entry.entry_kind === 'phrase' || entry.is_phrase;
+      const nextKind: VocabKind = currentlyPhrase ? 'word' : 'phrase';
+      const nextIsPhrase = nextKind === 'phrase';
+      setEntries((prev) =>
+        prev.map((e) =>
+          e.id === entry.id
+            ? { ...e, entry_kind: nextKind, is_phrase: nextIsPhrase }
+            : e
+        )
+      );
+      const supabase = getSupabaseClient();
+      await supabase
+        .from('vocab_entries')
+        .update({ entry_kind: nextKind, is_phrase: nextIsPhrase })
         .eq('id', entry.id)
         .eq('user_id', user.id);
     },
@@ -222,7 +256,10 @@ export function VocabularyView() {
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          {entries.length > 0 && (
+            <ExportMenu entries={entries} />
+          )}
           {entries.length > 0 && (
             <span
               className="rounded-full border px-3 py-1 text-xs font-medium tabular-nums"
@@ -238,7 +275,7 @@ export function VocabularyView() {
           )}
 
           <div
-            className="inline-flex rounded-full border p-1"
+            className="inline-flex flex-wrap rounded-full border p-1"
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
           >
             <button
@@ -247,7 +284,7 @@ export function VocabularyView() {
                 setMode('list');
                 resetDeck();
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer sm:px-3.5 sm:text-[13px]"
               style={{
                 backgroundColor: mode === 'list' ? 'var(--surface-subtle)' : 'transparent',
                 color: mode === 'list' ? 'var(--ink)' : 'var(--muted)',
@@ -262,7 +299,7 @@ export function VocabularyView() {
                 setMode('flashcards');
                 resetDeck();
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer sm:px-3.5 sm:text-[13px]"
               style={{
                 backgroundColor:
                   mode === 'flashcards' ? 'var(--surface-subtle)' : 'transparent',
@@ -271,6 +308,22 @@ export function VocabularyView() {
             >
               <Layers className="h-3.5 w-3.5" />
               Flashcards
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('quiz');
+                resetDeck();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer sm:px-3.5 sm:text-[13px]"
+              style={{
+                backgroundColor:
+                  mode === 'quiz' ? 'var(--surface-subtle)' : 'transparent',
+                color: mode === 'quiz' ? 'var(--ink)' : 'var(--muted)',
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Context Quiz
             </button>
           </div>
         </div>
@@ -368,6 +421,37 @@ export function VocabularyView() {
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by entry kind">
+            {(
+              [
+                { id: 'all', label: 'All types', count: counts.total },
+                { id: 'word', label: 'Words', count: counts.words },
+                { id: 'phrase', label: 'Phrases & Phrasal Verbs', count: counts.phrases },
+              ] as Array<{ id: 'all' | VocabKind; label: string; count: number }>
+            ).map((pill) => {
+              const active = kindFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    setKindFilter(pill.id);
+                    resetDeck();
+                  }}
+                  className="shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer"
+                  style={{
+                    borderColor: active ? 'var(--accent)' : 'var(--border)',
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface)',
+                    color: active ? 'var(--accent)' : 'var(--muted)',
+                  }}
+                >
+                  {pill.label}{' '}
+                  <span className="opacity-70 tabular-nums">{pill.count}</span>
+                </button>
+              );
+            })}
           </div>
 
           {books.length > 1 && (
@@ -474,17 +558,27 @@ export function VocabularyView() {
                       >
                         {entry.direction === 'pt-en' ? 'PT→EN' : 'EN→PT'}
                       </span>
-                      {entry.is_phrase && (
-                        <span
-                          className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em]"
-                          style={{
-                            backgroundColor: 'var(--accent-soft)',
-                            color: 'var(--accent)',
-                          }}
-                        >
-                          Expression
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void toggleEntryKind(entry)}
+                        title="Toggle Word / Phrase classification"
+                        className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition-opacity hover:opacity-80 cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            entry.entry_kind === 'phrase' || entry.is_phrase
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg)',
+                          color:
+                            entry.entry_kind === 'phrase' || entry.is_phrase
+                              ? 'var(--accent)'
+                              : 'var(--muted)',
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        {entry.entry_kind === 'phrase' || entry.is_phrase
+                          ? 'Phrase'
+                          : 'Word'}
+                      </button>
                       <span
                         className="text-[10px] font-medium tabular-nums"
                         style={{
@@ -630,6 +724,12 @@ export function VocabularyView() {
             );
           })}
         </div>
+      ) : mode === 'quiz' ? (
+        <ContextQuiz
+          entries={filtered}
+          allEntries={entries}
+          onGrade={updateMastery}
+        />
       ) : activeCard ? (
         <div className="mx-auto mt-10 max-w-xl">
           <div
