@@ -109,7 +109,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
             >
               <Link
                 href="/"
-                className="rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5 sm:py-1.5 sm:text-[13px]"
+                className="rounded-full px-2 py-1 text-[11px] font-medium transition-all sm:px-3 sm:py-1.5 sm:text-[13px]"
                 style={{
                   backgroundColor: pathname === '/' ? 'var(--surface-subtle)' : 'transparent',
                   color: pathname === '/' ? 'var(--ink)' : 'var(--muted)',
@@ -124,14 +124,15 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                     ? `${reviewCount} words due today`
                     : 'Vocabulary notebook'
                 }
-                className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5 sm:py-1.5 sm:text-[13px]"
+                className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition-all sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-[13px]"
                 style={{
                   backgroundColor:
                     pathname === '/vocabulary' ? 'var(--surface-subtle)' : 'transparent',
                   color: pathname === '/vocabulary' ? 'var(--ink)' : 'var(--muted)',
                 }}
               >
-                <span>Vocabulary</span>
+                <span className="sm:hidden">Vocab</span>
+                <span className="hidden sm:inline">Vocabulary</span>
                 {reviewCount !== null && reviewCount > 0 && (
                   <span
                     className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums"
@@ -143,6 +144,16 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                     {reviewCount}
                   </span>
                 )}
+              </Link>
+              <Link
+                href="/stats"
+                className="rounded-full px-2 py-1 text-[11px] font-medium transition-all sm:px-3 sm:py-1.5 sm:text-[13px]"
+                style={{
+                  backgroundColor: pathname === '/stats' ? 'var(--surface-subtle)' : 'transparent',
+                  color: pathname === '/stats' ? 'var(--ink)' : 'var(--muted)',
+                }}
+              >
+                Stats
               </Link>
             </nav>
           )}
