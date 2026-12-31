@@ -5,6 +5,7 @@ import { Upload, Loader2, AlertCircle, Sparkles } from 'lucide-react';
 import { parseEpubMetadata } from '@/lib/epub';
 import { createSampleClassicEpub } from '@/lib/sample-epub';
 import { getSupabaseClient } from '@/lib/supabase';
+import { useUserSession } from '@/lib/user-session';
 import type { BookRecord } from '@/types/reader';
 
 interface EpubUploaderProps {
@@ -28,6 +29,7 @@ function extensionFromMime(mime: string | null): string {
 }
 
 export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps) {
+  const { user } = useUserSession();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -37,6 +39,11 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
 
   const handleFile = async (file: File) => {
     setError(null);
+    if (!user) {
+      setError('Please sign in first to upload books.');
+      return;
+    }
+
     if (!file.name.toLowerCase().endsWith('.epub')) {
       setError('Please choose a valid .epub file.');
       return;
@@ -55,7 +62,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
 
       const supabase = getSupabaseClient();
       const id = crypto.randomUUID();
-      const epubPath = `${id}.epub`;
+      const epubPath = `${user.id}/${id}.epub`;
 
       setProgress(45);
       setStatus(`Uploading “${parsed.title}”…`);
@@ -77,7 +84,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
         setProgress(75);
         setStatus('Preserving cover art…');
         const ext = extensionFromMime(parsed.coverMimeType);
-        coverPath = `${id}.${ext}`;
+        coverPath = `${user.id}/${id}.${ext}`;
         const { error: coverUploadErr } = await supabase.storage
           .from('covers')
           .upload(coverPath, parsed.coverBlob, {
@@ -99,6 +106,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
         .from('books')
         .insert({
           id,
+          user_id: user.id,
           title: parsed.title,
           author: parsed.author,
           language: parsed.language,
@@ -158,6 +166,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
         type="file"
         accept=".epub,application/epub+zip"
         className="hidden"
+        style={{ display: 'none' }}
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void handleFile(f);
@@ -165,28 +174,45 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
       />
 
       {compact ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => inputRef.current?.click()}
-          className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-sm"
-          style={{
-            backgroundColor: 'var(--ink)',
-            color: 'var(--bg)',
-          }}
-        >
-          {busy ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>{status ?? 'Uploading…'}</span>
-            </>
-          ) : (
-            <>
-              <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
-              <span>Add EPUB</span>
-            </>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => void handleLoadSample(e)}
+            className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors hover:border-[var(--accent)] disabled:opacity-60 cursor-pointer"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              color: 'var(--ink-soft)',
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
+            <span>Sample classic</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => inputRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-sm"
+            style={{
+              backgroundColor: 'var(--ink)',
+              color: 'var(--bg)',
+            }}
+          >
+            {busy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{status ?? 'Uploading…'}</span>
+              </>
+            ) : (
+              <>
+                <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
+                <span>Add EPUB</span>
+              </>
+            )}
+          </button>
+        </div>
       ) : (
         <div
           onDragOver={(e) => {
@@ -203,7 +229,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
           onClick={() => {
             if (!busy) inputRef.current?.click();
           }}
-          className="editorial-card group relative overflow-hidden rounded-3xl px-8 py-12 text-center transition-all duration-200 cursor-pointer sm:px-12 sm:py-14"
+          className="editorial-card group relative overflow-hidden rounded-3xl px-6 py-12 text-center transition-all duration-200 cursor-pointer sm:px-12 sm:py-14"
           style={{
             borderColor: dragging ? 'var(--accent)' : 'var(--border)',
             backgroundColor: dragging ? 'var(--accent-soft)' : 'var(--surface)',
@@ -235,7 +261,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
 
             {busy ? (
               <div
-                className="mt-6 h-1 w-56 overflow-hidden rounded-full"
+                className="mt-6 h-1.5 w-56 overflow-hidden rounded-full"
                 style={{ backgroundColor: 'var(--surface-subtle)' }}
               >
                 <div
@@ -261,7 +287,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
                 <button
                   type="button"
                   onClick={(e) => void handleLoadSample(e)}
-                  className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-[13px] font-medium transition-colors hover:opacity-85 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-[13px] font-medium transition-colors hover:border-[var(--accent)] cursor-pointer"
                   style={{
                     borderColor: 'var(--border-strong)',
                     backgroundColor: 'var(--bg)',

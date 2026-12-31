@@ -15,6 +15,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
+import { useUserSession } from '@/lib/user-session';
 import { speakEnglish } from '@/lib/selection';
 import type { MasteryStatus, VocabEntry } from '@/types/reader';
 
@@ -46,6 +47,7 @@ function highlightTerm(sentence: string, term: string) {
 }
 
 export function VocabularyView() {
+  const { user } = useUserSession();
   const [entries, setEntries] = useState<VocabEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -57,13 +59,16 @@ export function VocabularyView() {
   const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {
+    if (!user) return;
     let active = true;
     const load = async () => {
+      setLoading(true);
       try {
         const supabase = getSupabaseClient();
         const { data, error } = await supabase
           .from('vocab_entries')
           .select('*')
+          .eq('user_id', user.id)
           .order('created_at', { ascending: false });
         if (!error && data && active) {
           setEntries(data as VocabEntry[]);
@@ -76,7 +81,7 @@ export function VocabularyView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user]);
 
   const books = useMemo(() => {
     const map = new Map<string, string>();
@@ -113,15 +118,17 @@ export function VocabularyView() {
   }, [entries, search, bookFilter, masteryFilter]);
 
   const updateMastery = useCallback(async (id: string, mastery: MasteryStatus) => {
+    if (!user) return;
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, mastery } : e)));
     const supabase = getSupabaseClient();
-    await supabase.from('vocab_entries').update({ mastery }).eq('id', id);
-  }, []);
+    await supabase.from('vocab_entries').update({ mastery }).eq('id', id).eq('user_id', user.id);
+  }, [user]);
 
   const deleteEntry = async (id: string) => {
+    if (!user) return;
     setEntries((prev) => prev.filter((e) => e.id !== id));
     const supabase = getSupabaseClient();
-    await supabase.from('vocab_entries').delete().eq('id', id);
+    await supabase.from('vocab_entries').delete().eq('id', id).eq('user_id', user.id);
   };
 
   const activeCard = filtered[cardIndex] ?? filtered[0] ?? null;

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Volume2, Bookmark, BookmarkCheck, X, Loader2 } from 'lucide-react';
 import { speakEnglish, type SelectedLookup } from '@/lib/selection';
 import { getSupabaseClient } from '@/lib/supabase';
+import { useUserSession } from '@/lib/user-session';
 import type { TranslationResult } from '@/types/reader';
 
 interface LookupPopoverProps {
@@ -17,45 +18,6 @@ interface LookupPopoverProps {
   alreadySaved?: boolean;
 }
 
-interface DictEntry {
-  phonetic?: string;
-  phonetics?: Array<{ text?: string }>;
-  meanings?: Array<{
-    partOfSpeech?: string;
-    definitions?: Array<{ definition?: string; example?: string }>;
-  }>;
-}
-
-async function fetchClientEnglishDictionary(word: string): Promise<{
-  definitionEn: string | null;
-  phonetic: string | null;
-  partOfSpeech: string | null;
-} | null> {
-  try {
-    const clean = word.replace(/[’']/g, "'").toLowerCase();
-    const res = await fetch(
-      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`
-    );
-    if (!res.ok) return null;
-    const entries = (await res.json()) as DictEntry[];
-    const first = Array.isArray(entries) ? entries[0] : undefined;
-    if (!first) return null;
-
-    const phonetic =
-      first.phonetic ??
-      first.phonetics?.find((p) => p.text && p.text.trim())?.text ??
-      null;
-    const meaning = first.meanings?.[0];
-    const partOfSpeech = meaning?.partOfSpeech ?? null;
-    const definitionEn = meaning?.definitions?.[0]?.definition ?? null;
-
-    if (!definitionEn && !phonetic) return null;
-    return { definitionEn, phonetic, partOfSpeech };
-  } catch {
-    return null;
-  }
-}
-
 export function LookupPopover({
   lookup,
   bookId,
@@ -66,6 +28,7 @@ export function LookupPopover({
   onSaved,
   alreadySaved = false,
 }: LookupPopoverProps) {
+  const { user } = useUserSession();
   const [result, setResult] = useState<TranslationResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -90,23 +53,8 @@ export function LookupPopover({
           throw new Error(data.error ?? 'Could not translate selection.');
         }
 
-        let enriched: TranslationResult = data;
-
-        // Client-side CORS fallback for English definitions when serverless host skips/times out
-        if (!data.isPhrase && (!data.definitionEn || !data.phonetic)) {
-          const dict = await fetchClientEnglishDictionary(data.term);
-          if (dict) {
-            enriched = {
-              ...data,
-              definitionEn: data.definitionEn ?? dict.definitionEn,
-              phonetic: data.phonetic ?? dict.phonetic,
-              partOfSpeech: data.partOfSpeech ?? dict.partOfSpeech,
-            };
-          }
-        }
-
         if (active) {
-          setResult(enriched);
+          setResult(data);
           setError(null);
         }
       } catch (err) {
@@ -135,13 +83,14 @@ export function LookupPopover({
   };
 
   const handleSave = async () => {
-    if (!result || saving) return;
+    if (!result || saving || !user) return;
     setSaving(true);
     try {
       const supabase = getSupabaseClient();
       const { data: existing } = await supabase
         .from('vocab_entries')
         .select('id')
+        .eq('user_id', user.id)
         .eq('normalized_term', result.normalizedTerm)
         .eq('book_id', bookId)
         .maybeSingle();
@@ -159,10 +108,12 @@ export function LookupPopover({
             chapter_title: chapterTitle,
             chapter_index: chapterIndex,
           })
-          .eq('id', existing.id);
+          .eq('id', existing.id)
+          .eq('user_id', user.id);
         if (updateErr) throw updateErr;
       } else {
         const { error: insertErr } = await supabase.from('vocab_entries').insert({
+          user_id: user.id,
           book_id: bookId,
           book_title: bookTitle,
           chapter_title: chapterTitle,
@@ -191,7 +142,6 @@ export function LookupPopover({
 
   const isLoading = loading || fetchedFor !== lookup.text;
 
-  // Desktop floating anchor positioning
   const popoverWidth = 360;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
@@ -234,16 +184,14 @@ export function LookupPopover({
             : {}),
         }}
       >
-        {/* Mobile grab handle */}
         <div
           className="mx-auto mb-4 h-1 w-10 rounded-full sm:hidden"
           style={{ backgroundColor: 'var(--border-strong)' }}
         />
 
-        {/* Term header */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h3 className="font-editorial text-[24px] font-medium leading-tight tracking-[-0.015em] break-words">
                 {lookup.text}
               </h3>
@@ -266,7 +214,7 @@ export function LookupPopover({
             </div>
 
             {(result?.phonetic || result?.partOfSpeech) && (
-              <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 {result.phonetic && (
                   <span
                     className="rounded-md px-1.5 py-0.5 font-mono text-[11px]"
@@ -301,7 +249,6 @@ export function LookupPopover({
           </button>
         </div>
 
-        {/* Body */}
         <div className="mt-4 min-h-[60px]">
           {isLoading ? (
             <div className="space-y-3 py-1 animate-pulse">
@@ -339,7 +286,7 @@ export function LookupPopover({
                 </p>
               </div>
 
-              {result.definitionEn && (
+              {!result.isPhrase && (
                 <div
                   className="border-t pt-3"
                   style={{ borderColor: 'var(--border)' }}
@@ -350,12 +297,21 @@ export function LookupPopover({
                   >
                     Definition
                   </p>
-                  <p
-                    className="mt-1 font-editorial text-[15px] leading-relaxed"
-                    style={{ color: 'var(--ink-soft)' }}
-                  >
-                    {result.definitionEn}
-                  </p>
+                  {result.definitionEn ? (
+                    <p
+                      className="mt-1 font-editorial text-[15px] leading-relaxed"
+                      style={{ color: 'var(--ink-soft)' }}
+                    >
+                      {result.definitionEn}
+                    </p>
+                  ) : (
+                    <p
+                      className="mt-1 font-editorial text-xs italic"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      No English dictionary entry for this form.
+                    </p>
+                  )}
                 </div>
               )}
 

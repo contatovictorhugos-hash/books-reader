@@ -1,3 +1,12 @@
+export interface ReaderUser {
+  id: string;
+  name: string;
+  normalized_name: string;
+  avatar_color: string;
+  created_at: string;
+  last_active_at: string;
+}
+
 export interface TocItem {
   id: string;
   label: string;
@@ -8,6 +17,7 @@ export interface TocItem {
 
 export interface BookRecord {
   id: string;
+  user_id: string | null;
   title: string;
   author: string;
   language: string;
@@ -30,6 +40,7 @@ export type MasteryStatus = 'learning' | 'reviewing' | 'mastered';
 
 export interface VocabEntry {
   id: string;
+  user_id: string | null;
   book_id: string | null;
   book_title: string;
   chapter_title: string;

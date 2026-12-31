@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Newsreader } from 'next/font/google';
+import { UserProvider } from '@/lib/user-session';
 import './globals.css';
 
 const inter = Inter({
@@ -33,7 +34,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#FAF9F6',
+  themeColor: '#F6F3EC',
   width: 'device-width',
   initialScale: 1,
 };
@@ -71,7 +72,9 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="antialiased min-h-screen">{children}</body>
+      <body className="min-h-screen antialiased">
+        <UserProvider>{children}</UserProvider>
+      </body>
     </html>
   );
 }

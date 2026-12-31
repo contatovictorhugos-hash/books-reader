@@ -1,11 +1,16 @@
 import { AppHeader } from '@/components/AppHeader';
+import { AppFooter } from '@/components/AppFooter';
+import { LoginGate } from '@/components/LoginGate';
 import { VocabularyView } from '@/components/VocabularyView';
 
 export default function VocabularyPage() {
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <AppHeader />
-      <VocabularyView />
+      <LoginGate>
+        <VocabularyView />
+      </LoginGate>
+      <AppFooter />
     </div>
   );
 }

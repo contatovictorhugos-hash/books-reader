@@ -17,6 +17,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
+import { useUserSession } from '@/lib/user-session';
 import { EpubReaderEngine } from '@/lib/epub';
 import { extractLookupFromMouseUp, speakEnglish, type SelectedLookup } from '@/lib/selection';
 import {
@@ -56,6 +57,7 @@ function estimateReadingMinutes(html: string): number {
 }
 
 export function ReaderView({ bookId }: { bookId: string }) {
+  const { user } = useUserSession();
   const searchParams = useSearchParams();
   const requestedChapterParam = searchParams.get('chapter');
 
@@ -112,18 +114,20 @@ export function ReaderView({ bookId }: { bookId: string }) {
   }, []);
 
   const loadBookVocab = useCallback(async () => {
+    if (!user) return;
     const supabase = getSupabaseClient();
     const { data } = await supabase
       .from('vocab_entries')
       .select('*')
       .eq('book_id', bookId)
+      .eq('user_id', user.id)
       .order('created_at', { ascending: false });
     if (data) setBookVocab(data as VocabEntry[]);
-  }, [bookId]);
+  }, [bookId, user]);
 
   const persistProgress = useCallback(
     async (chapterIndex: number, scrollProgress: number, chapterCount: number) => {
-      if (chapterCount <= 0) return;
+      if (chapterCount <= 0 || !user) return;
       const clampedScroll = Math.max(0, Math.min(1, scrollProgress));
       const overall = Math.min(1, (chapterIndex + clampedScroll) / chapterCount);
       try {
@@ -137,12 +141,13 @@ export function ReaderView({ bookId }: { bookId: string }) {
             last_read_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           })
-          .eq('id', bookId);
+          .eq('id', bookId)
+          .eq('user_id', user.id);
       } catch {
         // Ignore transient network errors
       }
     },
-    [bookId]
+    [bookId, user]
   );
 
   const openChapter = useCallback(
@@ -179,6 +184,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
   );
 
   useEffect(() => {
+    if (!user) return;
     let active = true;
     const init = async () => {
       setLoading(true);
@@ -189,10 +195,11 @@ export function ReaderView({ bookId }: { bookId: string }) {
           .from('books')
           .select('*')
           .eq('id', bookId)
+          .eq('user_id', user.id)
           .single();
 
         if (bookErr || !bookData) {
-          throw new Error('Book not found.');
+          throw new Error('Book not found in your library.');
         }
 
         const record = bookData as BookRecord;
@@ -247,7 +254,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
       engineRef.current?.revokeAssetUrls();
       engineRef.current = null;
     };
-  }, [bookId, requestedChapterParam, openChapter, loadBookVocab]);
+  }, [bookId, user, requestedChapterParam, openChapter, loadBookVocab]);
 
   // Auto-hide header on scroll down + debounced progress saving
   useEffect(() => {
