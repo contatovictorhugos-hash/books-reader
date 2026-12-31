@@ -1,96 +1,263 @@
 import JSZip from 'jszip';
 
-const COVER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900">
-  <rect width="600" height="900" fill="#231D1A"/>
-  <rect x="44" y="44" width="512" height="812" fill="none" stroke="#B85635" stroke-width="1.5" stroke-opacity="0.55"/>
-  <rect x="56" y="56" width="488" height="788" fill="none" stroke="#EAE5DC" stroke-width="0.75" stroke-opacity="0.22"/>
-  <circle cx="300" cy="360" r="108" fill="none" stroke="#B85635" stroke-width="1.5" stroke-opacity="0.65"/>
-  <circle cx="300" cy="360" r="74" fill="#B85635" fill-opacity="0.14" stroke="#EAE5DC" stroke-width="0.75" stroke-opacity="0.3"/>
-  <circle cx="300" cy="360" r="24" fill="#EAE5DC" fill-opacity="0.88"/>
-  <circle cx="307" cy="354" r="6" fill="#231D1A"/>
-  <text x="300" y="160" text-anchor="middle" font-family="Georgia, serif" font-size="18" letter-spacing="6" fill="#D9835F">CLASSIC EDITION</text>
-  <text x="300" y="585" text-anchor="middle" font-family="Georgia, serif" font-size="52" fill="#EAE5DC">The Tell-Tale</text>
-  <text x="300" y="646" text-anchor="middle" font-family="Georgia, serif" font-size="56" font-style="italic" fill="#EAE5DC">Heart</text>
-  <line x1="230" y1="692" x2="370" y2="692" stroke="#B85635" stroke-width="1.5"/>
-  <text x="300" y="746" text-anchor="middle" font-family="Georgia, serif" font-size="22" letter-spacing="4" fill="#C7C0B5">EDGAR ALLAN POE</text>
-  <text x="300" y="790" text-anchor="middle" font-family="Georgia, serif" font-size="14" letter-spacing="3" fill="#8E877D">1843</text>
-</svg>`;
+export interface SampleClassicMeta {
+  id: string;
+  title: string;
+  author: string;
+  year: number;
+  level: string;
+  readTime: string;
+  filename: string;
+  tagline: string;
+}
 
-const CH1 = `<?xml version="1.0" encoding="utf-8"?>
+interface SampleClassicDef extends SampleClassicMeta {
+  description: string;
+  chapters: Array<{
+    title: string;
+    paragraphs: string[];
+  }>;
+}
+
+const CLASSICS: SampleClassicDef[] = [
+  {
+    id: 'tell-tale-heart',
+    title: 'The Tell-Tale Heart',
+    author: 'Edgar Allan Poe',
+    year: 1843,
+    level: 'B2–C1',
+    readTime: '6 min',
+    filename: 'the-tell-tale-heart-poe.epub',
+    tagline: 'Psychological suspense & vivid verbs',
+    description:
+      'Edgar Allan Poe’s classic 1843 short story of obsession, guilt, and acute sensory perception—ideal for practicing atmospheric literary English.',
+    chapters: [
+      {
+        title: 'I. The Pale Blue Eye',
+        paragraphs: [
+          'True! Nervous—very, very dreadfully nervous I had been and am; but why will you say that I am mad? The disease had sharpened my senses—not destroyed—not dulled them. Above all was the sense of hearing acute. I heard all things in the heaven and in the earth. How, then, am I mad? Hearken! And observe how healthily—how calmly I can tell you the whole story.',
+          'It is impossible to say how first the idea entered my brain; but once conceived, it haunted me day and night. Object there was none. Passion there was none. I loved the old man. He had never wronged me. He had never given me insult. For his gold I had no desire. I think it was his eye! Yes, it was this! He had the eye of a vulture—a pale blue eye, with a film over it.',
+          'Whenever it fell upon me, my blood ran cold; and so by degrees—very gradually—I made up my mind to solve the torment that shadowed my quiet rooms. You should have seen how wisely I proceeded—with what caution, with what foresight, with what careful dissimulation I went about my evenings.',
+        ],
+      },
+      {
+        title: 'II. The Eighth Night',
+        paragraphs: [
+          'And every night, about midnight, I turned the latch of his door and opened it—oh so gently! When I had made an opening sufficient for my head, I put in a dark lantern, all closed, that no light shone out, and then I moved it slowly—very, very slowly, so that I might not disturb the old man’s sleep.',
+          'Upon the eighth night I was more than usually cautious in opening the door. A watch’s minute hand moves more quickly than did mine. Never before that night had I felt the extent of my own patience—of my sagacity. I could scarcely contain my feelings of triumph.',
+          'Presently I heard a slight groan, and I knew it was the low stifled sound that arises from the bottom of the soul when overcharged with awe. When I had waited a long time without hearing him settle, I resolved to open a little crevice in the lantern—until a single dim ray, like the thread of a spider, fell straight upon the pale blue eye.',
+        ],
+      },
+      {
+        title: 'III. Beneath the Floorboards',
+        paragraphs: [
+          'When I had finished my quiet work, it was four o’clock—still dark as midnight. As the bell sounded the hour, there came a knocking at the street door. Three officers entered with perfect suavity, saying a neighbor had reported a strange sound during the night.',
+          'I smiled—for what had I now to fear? I welcomed the gentlemen, offered chairs in the parlor, and led them through the house. In my overconfidence, I urged them to rest and converse while the rain tapped softly against the tall windowpanes.',
+          'Yet ere long, I felt myself growing pale and wished them gone. My head ached, and I fancied a low, dull, quick ringing in my ears—much such a sound as a watch makes when enveloped in cotton. I talked more quickly, more vehemently; but the steady pulse only seemed to grow louder beneath the quiet floorboards.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'gift-of-the-magi',
+    title: 'The Gift of the Magi',
+    author: 'O. Henry',
+    year: 1905,
+    level: 'B1–B2',
+    readTime: '7 min',
+    filename: 'the-gift-of-the-magi-ohenry.epub',
+    tagline: 'Warm dialogue & everyday idioms',
+    description:
+      'O. Henry’s beloved 1905 tale about generosity, sacrifice, and quiet devotion—packed with natural idioms and warm narrative voice.',
+    chapters: [
+      {
+        title: 'I. One Dollar and Eighty-Seven Cents',
+        paragraphs: [
+          'One dollar and eighty-seven cents. That was all. And sixty cents of it was in pennies. Pennies saved one and two at a time by bulldozing the grocer and the vegetable man and the butcher until one’s cheeks burned with the silent imputation of parsimony that such close dealing implied. Three times Della counted it. One dollar and eighty-seven cents. And the next day would be Christmas.',
+          'There was clearly nothing to do but flop down on the shabby little couch and sigh. So Della did it. While the mistress of the home is gradually subsiding from the first stage to the second, take a look at the home. A furnished flat at eight dollars per week. It did not exactly beggar description, but it certainly had that word on the lookout for the mendicancy squad.',
+          'In the vestibule below was a letter-box into which no letter would go, and an electric button from which no mortal finger could coax a ring. Also appertaining thereunto was a card bearing the name “Mr. James Dillingham Young.”',
+        ],
+      },
+      {
+        title: 'II. Two Treasures',
+        paragraphs: [
+          'Now, there were two possessions of the James Dillingham Youngs in which they both took a mighty pride. One was Jim’s gold watch that had been his father’s and his grandfather’s. The other was Della’s hair. Had the Queen of Sheba lived in the flat across the airshaft, Della would have let her hair hang out the window some day to dry just to depreciate Her Majesty’s jewels and gifts.',
+          'So now Della’s beautiful hair fell about her, rippling and shining like a cascade of brown waters. It reached below her knee and made itself almost a garment for her. And then she did it up again nervously and quickly. Once she faltered for a minute and stood still while a tear or two splashed on the worn red carpet.',
+          'On went her old brown jacket; on went her old brown hat. With a whirl of skirts and with the brilliant sparkle still in her eyes, she fluttered out the door and down the stairs to the street. Where she stopped the sign read: “Mme. Sofronie. Hair Goods of All Kinds.”',
+        ],
+      },
+      {
+        title: 'III. The Wisest Gifts',
+        paragraphs: [
+          'At seven o’clock the coffee was made and the frying-pan was on the back of the stove, hot and ready to cook the chops. Jim was never late. Della doubled the fob chain in her hand and sat on the corner of the table near the door that he always entered. Then she heard his step on the stair away down on the first flight, and she turned white for just a moment.',
+          'When Jim stepped inside, his eyes were fixed upon Della, and there was an expression in them that she could not read. Slowly he drew a package from his overcoat pocket and threw it upon the table. Within lay The Combs—pure tortoise shell, with jewelled rims—the very set she had admired for months in a Broadway window.',
+          'And when she revealed the platinum fob chain she had chosen for his watch, Jim leaned back with a quiet smile. They had each traded away their dearest treasure to honor the other. And of all who give gifts, O. Henry reminds us, these two were the wisest.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'story-of-an-hour',
+    title: 'The Story of an Hour',
+    author: 'Kate Chopin',
+    year: 1894,
+    level: 'B2',
+    readTime: '5 min',
+    filename: 'the-story-of-an-hour-chopin.epub',
+    tagline: 'Concise prose & subtle irony',
+    description:
+      'Kate Chopin’s crisp 1894 story exploring autonomy, grief, and sudden emotional clarity—a masterclass in tight narrative pacing.',
+    chapters: [
+      {
+        title: 'I. The News',
+        paragraphs: [
+          'Knowing that Mrs. Mallard was afflicted with a heart trouble, great care was taken to break to her as gently as possible the news of her husband’s death. It was her sister Josephine who told her, in broken sentences; veiled hints that revealed in half concealing.',
+          'Her husband’s friend Richards was there, too, near her. It was he who had been in the newspaper office when intelligence of the railroad disaster was received, with Brently Mallard’s name leading the list of missing travelers. He had only taken the time to assure himself of its truth by a second telegram.',
+          'She did not hear the story as many women have heard the same, with a paralyzed inability to accept its significance. She wept at once, with sudden, wild abandonment, in her sister’s arms. When the storm of grief had spent itself she went away to her room alone. She would have no one follow her.',
+        ],
+      },
+      {
+        title: 'II. The Open Window',
+        paragraphs: [
+          'There stood, facing the open window, a comfortable, roomy armchair. Into this she sank, pressed down by a physical exhaustion that haunted her body and seemed to reach into her soul. She could see in the open square before her house the tops of trees that were all aquiver with the new spring life.',
+          'The delicious breath of rain was in the air. In the street below a peddler was crying his wares. The notes of a distant song which someone was singing reached her faintly, and countless sparrows were twittering in the eaves.',
+          'There were patches of blue sky showing here and there through the clouds that had met and piled one above the other in the west facing her window. She felt something coming to her and she was waiting for it, fearfully. When she abandoned herself a little whispered word escaped her slightly parted lips: “Free! Body and soul free!”',
+        ],
+      },
+      {
+        title: 'III. Down the Stairs',
+        paragraphs: [
+          'She did not stop to ask if it were or were not a monstrous joy that held her. A clear and exalted perception enabled her to dismiss the suggestion as trivial. She breathed a quick prayer that life might be long. It was only yesterday she had thought with a shudder that life might be long.',
+          'She arose at length and opened the door to her sister’s importunities. There was a feverish triumph in her eyes, and she carried herself unwittingly like a goddess of Victory. She clasped her sister’s waist, and together they descended the stairs.',
+          'Someone was opening the front door with a latchkey. It was Brently Mallard who entered, a little travel-stained, composedly carrying his grip-sack and umbrella. He had been far from the scene of the accident, and did not even know there had been one.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'happy-prince',
+    title: 'The Happy Prince',
+    author: 'Oscar Wilde',
+    year: 1888,
+    level: 'B1–B2',
+    readTime: '6 min',
+    filename: 'the-happy-prince-wilde.epub',
+    tagline: 'Lyrical English & rich imagery',
+    description:
+      'Oscar Wilde’s timeless 1888 fable about empathy, beauty, and compassion—written in luminous, musical English.',
+    chapters: [
+      {
+        title: 'I. Above the City',
+        paragraphs: [
+          'High above the city, on a tall column, stood the statue of the Happy Prince. He was gilded all over with thin leaves of fine gold, for eyes he had two bright sapphires, and a large red ruby glowed on his sword-hilt. He was very much admired indeed.',
+          'One night there flew over the city a little Swallow. His friends had gone away to Egypt six weeks before, but he had stayed behind. He alighted just between the feet of the Happy Prince, thinking he had found a golden bedroom.',
+          'Just as he was putting his head under his wing a large drop of water fell on him. He looked up and saw that the eyes of the Happy Prince were filled with tears, and tears were running down his golden cheeks. His face was so beautiful in the moonlight that the little Swallow was filled with pity.',
+        ],
+      },
+      {
+        title: 'II. The Red Ruby',
+        paragraphs: [
+          '“When I was alive and had a human heart,” answered the statue, “I did not know what tears were, for I lived in the Palace of Sans-Souci, where sorrow is not allowed to enter. Now that I am dead they have set me up here so high that I can see all the ugliness and all the misery of my city.”',
+          '“Far away,” continued the statue in a low musical voice, “far away in a little street there is a poor house. A seamstress sits by the table, her hands red and worn from needlework. Little Swallow, will you not take her the ruby out of my sword-hilt?”',
+          'So the Swallow picked out the great ruby from the Prince’s sword, and flew away with it in his beak over the roofs of the town. He passed by the cathedral tower, where the white marble angels were sculptured, and laid the ruby gently on the table beside the woman’s thimble.',
+        ],
+      },
+      {
+        title: 'III. Leaves of Fine Gold',
+        paragraphs: [
+          'Day after day, as the autumn chill sharpened into winter, the Swallow stayed to be the Prince’s messenger. He carried sapphires to a struggling young playwright in a garret and to a barefoot match-girl shivering in the square below.',
+          '“Dear little Swallow,” said the Prince at last, “I am covered with fine gold. You must take it off, leaf by leaf, and give it to my poor; the living always think that gold can make them happy.”',
+          'Leaf after leaf of the fine gold the Swallow picked off, till the Happy Prince looked quite dull and grey. Yet the children’s faces grew rosier, and they laughed and played games in the street as the first snow began to fall.',
+        ],
+      },
+    ],
+  },
+];
+
+export const SAMPLE_CLASSICS: SampleClassicMeta[] = CLASSICS.map(
+  ({ id, title, author, year, level, readTime, filename, tagline }) => ({
+    id,
+    title,
+    author,
+    year,
+    level,
+    readTime,
+    filename,
+    tagline,
+  })
+);
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildChapterXhtml(title: string, paragraphs: string[]): string {
+  const safeTitle = escapeXml(title);
+  const body = paragraphs.map((p) => `  <p>${escapeXml(p)}</p>`).join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
-<head><title>I. The Old Man's Eye</title></head>
+<head><title>${safeTitle}</title></head>
 <body>
-  <h1>I. The Old Man’s Eye</h1>
-  <p>True! Nervous—very, very dreadfully nervous I had been and am; but why will you say that I am mad? The disease had sharpened my senses—not destroyed—not dulled them. Above all was the sense of hearing acute. I heard all things in the heaven and in the earth. I heard many things in hell. How, then, am I mad? Hearken! And observe how healthily—how calmly I can tell you the whole story.</p>
-  <p>It is impossible to say how first the idea entered my brain; but once conceived, it haunted me day and night. Object there was none. Passion there was none. I loved the old man. He had never wronged me. He had never given me insult. For his gold I had no desire. I think it was his eye! Yes, it was this! He had the eye of a vulture—a pale blue eye, with a film over it. Whenever it fell upon me, my blood ran cold; and so by degrees—very gradually—I made up my mind to take the life of the old man, and thus rid myself of the eye forever.</p>
-  <p>Now this is the point. You fancy me mad. Madmen know nothing. But you should have seen me. You should have seen how wisely I proceeded—with what caution—with what foresight—with what dissimulation I went to work! I was never kinder to the old man than during the whole week before I killed him.</p>
+  <h1>${safeTitle}</h1>
+${body}
 </body>
 </html>`;
+}
 
-const CH2 = `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
-<head><title>II. The Eighth Night</title></head>
-<body>
-  <h1>II. The Eighth Night</h1>
-  <p>And every night, about midnight, I turned the latch of his door and opened it—oh so gently! And then, when I had made an opening sufficient for my head, I put in a dark lantern, all closed, closed, that no light shone out, and then I thrust in my head. Oh, you would have laughed to see how cunningly I thrust it in! I moved it slowly—very, very slowly, so that I might not disturb the old man’s sleep.</p>
-  <p>Upon the eighth night I was more than usually cautious in opening the door. A watch’s minute hand moves more quickly than did mine. Never before that night had I felt the extent of my own powers—of my sagacity. I could scarcely contain my feelings of triumph. To think that there I was, opening the door, little by little, and he not even to dream of my secret deeds or thoughts.</p>
-  <p>Presently I heard a slight groan, and I knew it was the groan of mortal terror. It was not a groan of pain or of grief—oh, no!—it was the low stifled sound that arises from the bottom of the soul when overcharged with awe. I knew the sound well. Many a night, just at midnight, when all the world slept, it has welled up from my own bosom, deepening, with its dreadful echo, the terrors that distracted me.</p>
-  <p>When I had waited a long time, very patiently, without hearing him lie down, I resolved to open a little—a very, very little crevice in the lantern. So I opened it—you cannot imagine how stealthily, stealthily—until, at length a simple dim ray, like the thread of the spider, shot from out the crevice and fell full upon the vulture eye.</p>
-  <p>It was open—wide, wide open—and I grew furious as I gazed upon it. I saw it with perfect distinctness—all a dull blue, with a hideous veil over it that chilled the very marrow in my bones. I could see nothing else of the old man’s face or person, for I had directed the ray, as if by instinct, precisely upon the damned spot.</p>
-</body>
-</html>`;
-
-const CH3 = `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
-<head><title>III. The Beating Beneath the Floorboards</title></head>
-<body>
-  <h1>III. The Beating Beneath the Floorboards</h1>
-  <p>When I had made an end of these labors, it was four o’clock—still dark as midnight. As the bell sounded the hour, there came a knocking at the street door. I went down to open it with a light heart—for what had I now to fear? There entered three men, who introduced themselves, with perfect suavity, as officers of the police.</p>
-  <p>I smiled—for what had I to fear? I bade the gentlemen welcome. The shriek, I said, was my own in a dream. The old man, I mentioned, was absent in the country. I took my visitors all over the house. I bade them search—search well. I led them, at length, to his chamber. In the enthusiasm of my confidence, I brought chairs into the room, and desired them here to rest from their fatigues, while I myself, in the wild audacity of my perfect triumph, placed my own seat upon the very spot beneath which reposed the corpse of the victim.</p>
-  <p>The officers were satisfied. My manner had convinced them. I was singularly at ease. They sat, and while I answered cheerily, they chatted of familiar things. But, ere long, I felt myself getting pale and wished them gone. My head ached, and I fancied a ringing in my ears; but still they sat and still chatted.</p>
-  <p>It was a low, dull, quick sound—much such a sound as a watch makes when enveloped in cotton. I gasped for breath—and yet the officers heard it not. I talked more quickly—more vehemently; but the noise steadily increased. I arose and argued about trifles, in a high key and with violent gesticulations; but the noise steadily increased. Why would they not be gone?</p>
-  <p>Was it possible they heard not? Almighty God!—no, no! They heard!—they suspected!—they knew!—they were making a mockery of my horror! Anything was preferable to this derision! I could bear those hypocritical smiles no longer! I felt that I must scream or die!—and now—again!—hark! louder! louder! louder!</p>
-  <blockquote>“Villains!” I shrieked, “dissemble no more! I admit the deed!—tear up the planks! Here, here!—It is the beating of his hideous heart!”</blockquote>
-</body>
-</html>`;
-
-const NAV_XHTML = `<?xml version="1.0" encoding="utf-8"?>
+function buildNavXhtml(chapters: SampleClassicDef['chapters']): string {
+  const items = chapters
+    .map(
+      (ch, idx) => `      <li><a href="ch${idx + 1}.xhtml">${escapeXml(ch.title)}</a></li>`
+    )
+    .join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en">
 <head><title>Contents</title></head>
 <body>
   <nav epub:type="toc" id="toc">
     <h1>Contents</h1>
     <ol>
-      <li><a href="ch1.xhtml">I. The Old Man’s Eye</a></li>
-      <li><a href="ch2.xhtml">II. The Eighth Night</a></li>
-      <li><a href="ch3.xhtml">III. The Beating Beneath the Floorboards</a></li>
+${items}
     </ol>
   </nav>
 </body>
 </html>`;
+}
 
-const CONTENT_OPF = `<?xml version="1.0" encoding="utf-8"?>
+function buildContentOpf(def: SampleClassicDef): string {
+  const manifestChapters = def.chapters
+    .map(
+      (_, idx) =>
+        `    <item id="ch${idx + 1}" href="ch${idx + 1}.xhtml" media-type="application/xhtml+xml"/>`
+    )
+    .join('\n');
+  const spineChapters = def.chapters
+    .map((_, idx) => `    <itemref idref="ch${idx + 1}"/>`)
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:uuid:index-sample-tell-tale-heart</dc:identifier>
-    <dc:title>The Tell-Tale Heart</dc:title>
-    <dc:creator>Edgar Allan Poe</dc:creator>
+    <dc:identifier id="uid">urn:uuid:index-sample-${escapeXml(def.id)}</dc:identifier>
+    <dc:title>${escapeXml(def.title)}</dc:title>
+    <dc:creator>${escapeXml(def.author)}</dc:creator>
     <dc:language>en</dc:language>
-    <dc:description>Edgar Allan Poe’s classic 1843 psychological tale of obsession, guilt, and acute paranoia—rich with literary English vocabulary to practice in context.</dc:description>
+    <dc:description>${escapeXml(def.description)}</dc:description>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    <item id="cover" href="cover.svg" media-type="image/svg+xml" properties="cover-image"/>
-    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
-    <item id="ch3" href="ch3.xhtml" media-type="application/xhtml+xml"/>
+${manifestChapters}
   </manifest>
   <spine>
-    <itemref idref="ch1"/>
-    <itemref idref="ch2"/>
-    <itemref idref="ch3"/>
+${spineChapters}
   </spine>
 </package>`;
+}
 
 const CONTAINER_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -99,23 +266,25 @@ const CONTAINER_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </rootfiles>
 </container>`;
 
-export async function createSampleClassicEpub(): Promise<File> {
+export async function createSampleClassicEpub(classicId?: string): Promise<File> {
+  const def =
+    (classicId ? CLASSICS.find((c) => c.id === classicId) : undefined) ?? CLASSICS[0];
+
   const zip = new JSZip();
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
   zip.file('META-INF/container.xml', CONTAINER_XML);
-  zip.file('OEBPS/content.opf', CONTENT_OPF);
-  zip.file('OEBPS/nav.xhtml', NAV_XHTML);
-  zip.file('OEBPS/cover.svg', COVER_SVG);
-  zip.file('OEBPS/ch1.xhtml', CH1);
-  zip.file('OEBPS/ch2.xhtml', CH2);
-  zip.file('OEBPS/ch3.xhtml', CH3);
+  zip.file('OEBPS/content.opf', buildContentOpf(def));
+  zip.file('OEBPS/nav.xhtml', buildNavXhtml(def.chapters));
+  def.chapters.forEach((ch, idx) => {
+    zip.file(`OEBPS/ch${idx + 1}.xhtml`, buildChapterXhtml(ch.title, ch.paragraphs));
+  });
 
   const blob = await zip.generateAsync({
     type: 'blob',
     mimeType: 'application/epub+zip',
   });
 
-  return new File([blob], 'the-tell-tale-heart-poe.epub', {
+  return new File([blob], def.filename, {
     type: 'application/epub+zip',
   });
 }

@@ -320,7 +320,10 @@ export function LibraryView() {
           </div>
 
           <div className="mt-9">
-            <EpubUploader onUploaded={(book) => setBooks([book])} />
+            <EpubUploader
+              existingTitles={books.map((b) => b.title)}
+              onUploaded={(book) => setBooks([book])}
+            />
           </div>
 
           <div
@@ -382,6 +385,7 @@ export function LibraryView() {
               <ExportMenu books={books} />
               <EpubUploader
                 compact
+                existingTitles={books.map((b) => b.title)}
                 onUploaded={(book) => setBooks((prev) => [book, ...prev])}
               />
             </div>
