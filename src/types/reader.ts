@@ -1,5 +1,7 @@
 export type BookLanguage = 'en' | 'pt';
 export type VocabDirection = 'en-pt' | 'pt-en';
+export type ReadingStatus = 'want_to_read' | 'reading' | 'finished';
+export type VocabKind = 'word' | 'phrase';
 
 export interface ReaderUser {
   id: string;
@@ -34,8 +36,23 @@ export interface BookRecord {
   current_chapter_index: number;
   scroll_progress: number;
   overall_progress: number;
+  reading_status?: ReadingStatus;
+  rating?: number | null;
+  review?: string;
+  finished_at?: string | null;
   last_read_at: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface ReadingSessionRecord {
+  id: string;
+  user_id: string;
+  book_id: string;
+  activity_date: string;
+  pages_read: number;
+  chapters_read: number;
+  minutes_spent: number;
   updated_at: string;
 }
 
@@ -51,6 +68,7 @@ export interface VocabEntry {
   term: string;
   normalized_term: string;
   is_phrase: boolean;
+  entry_kind?: VocabKind;
   direction: VocabDirection;
   translation_pt: string;
   definition_en: string | null;
