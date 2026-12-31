@@ -333,7 +333,7 @@ export function GutenbergCatalogModal({
                 placeholder={
                   lang === 'pt'
                     ? 'Search Machado, Eça, Pessoa…'
-                    : 'Search Austen, Poe, Dickens, Orwell…'
+                    : 'Search Austen, Poe, Dickens, Shelley…'
                 }
                 aria-label="Search Project Gutenberg books"
                 className="w-full rounded-full border py-2.5 pl-10 pr-4 text-sm outline-none transition-colors focus:border-[var(--accent)]"
@@ -411,7 +411,10 @@ export function GutenbergCatalogModal({
                           {book.title}
                         </h3>
                         <p className="truncate text-xs" style={{ color: 'var(--muted)' }}>
-                          {book.author} · {formatDownloads(book.downloadCount)}
+                          {book.author}
+                          {book.downloadCount > 0
+                            ? ` · ${formatDownloads(book.downloadCount)}`
+                            : ` · #${book.id}`}
                         </p>
                         {book.subjects.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap gap-1">

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase';
+import { parseGutenbergOpds, type CatalogBookItem } from '@/lib/gutenberg-opds';
 import type { BookLanguage } from '@/types/reader';
 
 export const runtime = 'nodejs';
@@ -15,15 +16,6 @@ const MAX_DOWNLOAD_PER_MIN = 10;
 const searchCache = new Map<string, { expiresAt: number; payload: CatalogResponse }>();
 const searchBuckets = new Map<string, number[]>();
 const downloadBuckets = new Map<string, number[]>();
-
-export interface CatalogBookItem {
-  id: number;
-  title: string;
-  author: string;
-  language: BookLanguage;
-  downloadCount: number;
-  subjects: string[];
-}
 
 export interface CatalogResponse {
   items: CatalogBookItem[];
@@ -90,25 +82,6 @@ async function authenticateRequest(req: NextRequest) {
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data?.user) return null;
   return data.user;
-}
-
-function normalizeAuthor(raw: string | undefined): string {
-  if (!raw) return 'Unknown Author';
-  const parts = raw.split(',').map((s) => s.trim());
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    return `${parts[1]} ${parts[0]}`.slice(0, 120);
-  }
-  return raw.trim().slice(0, 120);
-}
-
-interface GutendexBook {
-  id?: unknown;
-  title?: unknown;
-  authors?: Array<{ name?: string }>;
-  languages?: string[];
-  subjects?: string[];
-  download_count?: unknown;
-  formats?: Record<string, string>;
 }
 
 async function fetchGutenbergEpubWithSafeRedirects(startUrl: string): Promise<ArrayBuffer | null> {
@@ -222,21 +195,24 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ...cached.payload, cached: true }, { headers: NO_STORE });
   }
 
-  const upstream = new URL('https://gutendex.com/books/');
-  upstream.searchParams.set('languages', lang);
-  upstream.searchParams.set('mime_type', 'application/epub+zip');
-  upstream.searchParams.set('page', String(page));
-  if (rawQuery) {
-    upstream.searchParams.set('search', rawQuery);
+  // Official Project Gutenberg OPDS feed (direct, ~0.5s latency, no third-party middleman)
+  const upstream = new URL('https://www.gutenberg.org/ebooks/search.opds/');
+  upstream.searchParams.set('sort_order', 'downloads');
+  upstream.searchParams.set(
+    'query',
+    rawQuery ? `${rawQuery} l.${lang}` : `l.${lang}`
+  );
+  if (page > 1) {
+    upstream.searchParams.set('start_index', String((page - 1) * 25 + 1));
   }
 
   try {
     const res = await fetch(upstream.toString(), {
       headers: {
-        'User-Agent': 'IndexReader/1.0',
-        Accept: 'application/json',
+        'User-Agent': 'IndexReader/1.0 (public-domain EPUB catalog)',
+        Accept: 'application/atom+xml, application/xml, text/xml;q=0.9',
       },
-      signal: AbortSignal.timeout(9000),
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!res.ok) {
@@ -246,55 +222,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const data = (await res.json()) as {
-      next?: string | null;
-      results?: GutendexBook[];
-    };
-
-    const items: CatalogBookItem[] = [];
-    for (const raw of Array.isArray(data.results) ? data.results : []) {
-      const id = typeof raw.id === 'number' && Number.isInteger(raw.id) && raw.id > 0 ? raw.id : null;
-      const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 180) : '';
-      if (!id || !title) continue;
-
-      const hasEpub = Boolean(
-        raw.formats &&
-          (raw.formats['application/epub+zip'] ||
-            Object.keys(raw.formats).some((k) => k.startsWith('application/epub')))
-      );
-      if (!hasEpub) continue;
-
-      const primaryAuthor = Array.isArray(raw.authors) ? raw.authors[0]?.name : undefined;
-      const detectedLang: BookLanguage =
-        Array.isArray(raw.languages) && raw.languages.includes('pt') ? 'pt' : 'en';
-      const subjects = Array.isArray(raw.subjects)
-        ? raw.subjects
-            .filter((s): s is string => typeof s === 'string')
-            .slice(0, 2)
-            .map((s) => s.split(' -- ')[0].trim().slice(0, 48))
-        : [];
-
-      items.push({
-        id,
-        title,
-        author: normalizeAuthor(primaryAuthor),
-        language: detectedLang,
-        downloadCount:
-          typeof raw.download_count === 'number' && Number.isFinite(raw.download_count)
-            ? raw.download_count
-            : 0,
-        subjects,
-      });
-    }
+    const xml = await res.text();
+    const { items, hasNext } = parseGutenbergOpds(xml, lang);
 
     const payload: CatalogResponse = {
       items,
-      hasNext: Boolean(data.next),
+      hasNext,
       page,
       cached: false,
     };
 
-    // Prune expired cache entries lightly
     if (searchCache.size > 150) {
       const now = Date.now();
       for (const [k, v] of searchCache.entries()) {
@@ -306,7 +243,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(payload, { headers: NO_STORE });
   } catch {
     return NextResponse.json(
-      { error: 'Project Gutenberg took too long to respond. Try the built-in classics below.' },
+      { error: 'Project Gutenberg took too long to respond. Try the Instant Excerpts tab.' },
       { status: 504, headers: NO_STORE }
     );
   }
