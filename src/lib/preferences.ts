@@ -45,18 +45,19 @@ export function applyThemeAttribute(theme: ReaderPreferences['theme']): void {
   document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
 }
 
-export async function fetchRemotePreferences(): Promise<ReaderPreferences> {
+export async function fetchRemotePreferences(userId?: string | null): Promise<ReaderPreferences> {
+  if (!userId) return loadLocalPreferences();
   try {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase
       .from('reader_preferences')
       .select('*')
-      .eq('id', 'default')
+      .eq('user_id', userId)
       .maybeSingle();
 
     if (error || !data) return loadLocalPreferences();
     const prefs: ReaderPreferences = {
-      id: data.id,
+      id: data.user_id,
       theme: data.theme,
       font_size: data.font_size,
       line_height: data.line_height,
@@ -71,13 +72,17 @@ export async function fetchRemotePreferences(): Promise<ReaderPreferences> {
   }
 }
 
-export async function saveRemotePreferences(prefs: ReaderPreferences): Promise<void> {
+export async function saveRemotePreferences(
+  prefs: ReaderPreferences,
+  userId?: string | null
+): Promise<void> {
   saveLocalPreferences(prefs);
+  if (!userId) return;
   try {
     const supabase = getSupabaseClient();
     await supabase.from('reader_preferences').upsert(
       {
-        id: 'default',
+        user_id: userId,
         theme: prefs.theme,
         font_size: prefs.font_size,
         line_height: prefs.line_height,
@@ -85,7 +90,7 @@ export async function saveRemotePreferences(prefs: ReaderPreferences): Promise<v
         font_family: prefs.font_family,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: 'id' }
+      { onConflict: 'user_id' }
     );
   } catch {
     // Silently keep local preference if network fails

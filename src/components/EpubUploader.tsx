@@ -93,8 +93,10 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
           });
 
         if (!coverUploadErr) {
-          const { data: pub } = supabase.storage.from('covers').getPublicUrl(coverPath);
-          coverUrl = pub.publicUrl;
+          const { data: signed } = await supabase.storage
+            .from('covers')
+            .createSignedUrl(coverPath, 3600);
+          coverUrl = signed?.signedUrl ?? null;
         } else {
           coverPath = null;
         }
@@ -112,7 +114,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
           language: parsed.language,
           description: parsed.description,
           cover_path: coverPath,
-          cover_url: coverUrl,
+          cover_url: null,
           epub_path: epubPath,
           file_size_bytes: file.size,
           toc: parsed.toc,
@@ -130,7 +132,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
 
       setProgress(100);
       setStatus(null);
-      onUploaded(inserted as BookRecord);
+      onUploaded({ ...(inserted as BookRecord), cover_url: coverUrl });
     } catch (err) {
       setStatus(null);
       setProgress(0);

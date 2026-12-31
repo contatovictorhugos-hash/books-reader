@@ -129,7 +129,32 @@ export function LibraryView() {
           .order('created_at', { ascending: false });
 
         if (!error && data && active) {
-          setBooks(data as BookRecord[]);
+          const rows = data as BookRecord[];
+          const coverPaths = rows
+            .map((r) => r.cover_path)
+            .filter((p): p is string => Boolean(p));
+
+          if (coverPaths.length > 0) {
+            const { data: signedList } = await supabase.storage
+              .from('covers')
+              .createSignedUrls(coverPaths, 3600);
+            const urlMap = new Map<string, string>();
+            for (const item of signedList ?? []) {
+              if (item.path && item.signedUrl) {
+                urlMap.set(item.path, item.signedUrl);
+              }
+            }
+            if (active) {
+              setBooks(
+                rows.map((r) => ({
+                  ...r,
+                  cover_url: r.cover_path ? urlMap.get(r.cover_path) ?? null : null,
+                }))
+              );
+            }
+          } else {
+            setBooks(rows);
+          }
         }
       } finally {
         if (active) setLoading(false);

@@ -11,18 +11,7 @@ import {
 import { getSupabaseClient } from '@/lib/supabase';
 import type { ReaderUser } from '@/types/reader';
 
-const STORAGE_KEY = 'index-active-user-v1';
-const LEGACY_STORAGE_KEY = 'folio-active-user-v1';
-const COOKIE_NAME = 'index_user_id';
-const LEGACY_COOKIE_NAME = 'folio_user_id';
-
-const AVATAR_COLORS = [
-  '#B85635',
-  '#2D4739',
-  '#2F3E4E',
-  '#7E5D34',
-  '#6E3D4B',
-];
+const AVATAR_COLORS = ['#B85635', '#2D4739', '#2F3E4E', '#7E5D34', '#6E3D4B'];
 
 export function getProfileInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -39,231 +28,229 @@ function pickAvatarColor(name: string): string {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
 }
 
-function setSessionCookie(userId: string | null) {
-  if (typeof document === 'undefined') return;
-  if (userId) {
-    document.cookie = `${COOKIE_NAME}=${encodeURIComponent(
-      userId
-    )}; path=/; max-age=31536000; samesite=lax`;
-  } else {
-    document.cookie = `${COOKIE_NAME}=; path=/; max-age=0; samesite=lax`;
-    document.cookie = `${LEGACY_COOKIE_NAME}=; path=/; max-age=0; samesite=lax`;
-  }
-}
-
-function readCookieUserId(): string | null {
-  if (typeof document === 'undefined') return null;
-  const parts = document.cookie.split(';').map((part) => part.trim());
-  for (const name of [COOKIE_NAME, LEGACY_COOKIE_NAME]) {
-    const match = parts.find((part) => part.startsWith(`${name}=`));
-    if (match) {
-      const value = decodeURIComponent(match.slice(name.length + 1));
-      if (value) return value;
-    }
-  }
-  return null;
-}
-
-function readStoredUserId(): string | null {
-  if (typeof window === 'undefined') return null;
-  for (const key of [STORAGE_KEY, LEGACY_STORAGE_KEY]) {
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<ReaderUser>;
-        if (parsed?.id) return parsed.id;
-      }
-    } catch {
-      // Ignore malformed storage
-    }
-  }
-  return readCookieUserId();
-}
-
-function persistLocalUser(user: ReaderUser | null) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (user) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-    } else {
-      window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore quota errors
-  }
-  setSessionCookie(user?.id ?? null);
+interface SignUpPayload {
+  name: string;
+  email: string;
+  password: string;
+  masterKey: string;
 }
 
 interface UserSessionContextValue {
   user: ReaderUser | null;
+  accessToken: string | null;
   loading: boolean;
-  loginAs: (profile: ReaderUser) => Promise<void>;
-  createAndLogin: (name: string) => Promise<ReaderUser>;
-  renameProfile: (id: string, newName: string) => Promise<ReaderUser>;
-  deleteProfile: (id: string) => Promise<void>;
-  logout: () => void;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (payload: SignUpPayload) => Promise<void>;
+  renameCurrentUser: (newName: string) => Promise<ReaderUser>;
+  logout: () => Promise<void>;
 }
 
 const UserSessionContext = createContext<UserSessionContextValue | null>(null);
 
+async function fetchOrCreateProfile(
+  userId: string,
+  email: string,
+  fallbackName?: string
+): Promise<ReaderUser> {
+  const supabase = getSupabaseClient();
+  const { data: existing } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (existing) {
+    return {
+      id: existing.id,
+      email,
+      name: existing.name,
+      avatar_color: existing.avatar_color,
+      created_at: existing.created_at,
+      updated_at: existing.updated_at,
+    };
+  }
+
+  const name = (fallbackName ?? email.split('@')[0] ?? 'Reader').slice(0, 60);
+  const { data: created, error } = await supabase
+    .from('profiles')
+    .insert({
+      id: userId,
+      name,
+      avatar_color: pickAvatarColor(name),
+    })
+    .select('*')
+    .single();
+
+  if (error || !created) {
+    return {
+      id: userId,
+      email,
+      name,
+      avatar_color: pickAvatarColor(name),
+      created_at: new Date().toISOString(),
+    };
+  }
+
+  return {
+    id: created.id,
+    email,
+    name: created.name,
+    avatar_color: created.avatar_color,
+    created_at: created.created_at,
+    updated_at: created.updated_at,
+  };
+}
+
 export function UserProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<ReaderUser | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const supabase = getSupabaseClient();
     let active = true;
-    const hydrate = async () => {
+
+    const applySession = async () => {
       try {
-        const storedId = readStoredUserId();
-        if (!storedId) {
-          if (active) setLoading(false);
-          return;
-        }
+        const { data } = await supabase.auth.getSession();
+        const session = data.session;
+        if (!active) return;
 
-        const supabase = getSupabaseClient();
-        const { data, error } = await supabase
-          .from('reader_users')
-          .select('*')
-          .eq('id', storedId)
-          .maybeSingle();
-
-        if (!error && data && active) {
-          const verified = data as ReaderUser;
-          setUser(verified);
-          persistLocalUser(verified);
-          void supabase
-            .from('reader_users')
-            .update({ last_active_at: new Date().toISOString() })
-            .eq('id', verified.id);
-        } else if (active) {
-          persistLocalUser(null);
+        if (session?.user) {
+          setAccessToken(session.access_token);
+          const profile = await fetchOrCreateProfile(
+            session.user.id,
+            session.user.email ?? '',
+            typeof session.user.user_metadata?.name === 'string'
+              ? session.user.user_metadata.name
+              : undefined
+          );
+          if (active) setUser(profile);
+        } else {
+          setAccessToken(null);
           setUser(null);
         }
       } catch {
-        if (active) setUser(null);
+        if (active) {
+          setAccessToken(null);
+          setUser(null);
+        }
       } finally {
         if (active) setLoading(false);
       }
     };
 
-    void hydrate();
+    void applySession();
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!active) return;
+        if (session?.user) {
+          setAccessToken(session.access_token);
+          void fetchOrCreateProfile(
+            session.user.id,
+            session.user.email ?? '',
+            typeof session.user.user_metadata?.name === 'string'
+              ? session.user.user_metadata.name
+              : undefined
+          ).then((profile) => {
+            if (active) setUser(profile);
+          });
+        } else {
+          setAccessToken(null);
+          setUser(null);
+        }
+      }
+    );
+
     return () => {
       active = false;
+      listener.subscription.unsubscribe();
     };
   }, []);
 
-  const loginAs = useCallback(async (profile: ReaderUser) => {
-    const now = new Date().toISOString();
-    const updated: ReaderUser = { ...profile, last_active_at: now };
-    setUser(updated);
-    persistLocalUser(updated);
-    try {
-      const supabase = getSupabaseClient();
-      await supabase
-        .from('reader_users')
-        .update({ last_active_at: now })
-        .eq('id', profile.id);
-    } catch {
-      // Keep local session even if timestamp update fails
+  const signIn = useCallback(async (email: string, password: string) => {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    if (error || !data.session || !data.user) {
+      throw new Error(error?.message ?? 'Invalid email or password.');
     }
+    setAccessToken(data.session.access_token);
+    const profile = await fetchOrCreateProfile(
+      data.user.id,
+      data.user.email ?? '',
+      typeof data.user.user_metadata?.name === 'string'
+        ? data.user.user_metadata.name
+        : undefined
+    );
+    setUser(profile);
   }, []);
 
-  const createAndLogin = useCallback(async (rawName: string): Promise<ReaderUser> => {
-    const cleanName = rawName.replace(/\s+/g, ' ').trim();
-    if (cleanName.length < 2) {
-      throw new Error('Please enter a name with at least 2 characters.');
-    }
-    const normalized = cleanName.toLowerCase();
+  const signUp = useCallback(
+    async ({ name, email, password, masterKey }: SignUpPayload) => {
+      const res = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+          masterKey: masterKey.trim(),
+        }),
+      });
+      const payload = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(payload.error ?? 'Could not create account.');
+      }
+      await signIn(email, password);
+    },
+    [signIn]
+  );
+
+  const renameCurrentUser = useCallback(
+    async (rawName: string): Promise<ReaderUser> => {
+      if (!user) throw new Error('Not signed in.');
+      const cleanName = rawName.replace(/\s+/g, ' ').trim();
+      if (cleanName.length < 2) {
+        throw new Error('Name must have at least 2 characters.');
+      }
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('profiles')
+        .update({ name: cleanName, updated_at: new Date().toISOString() })
+        .eq('id', user.id)
+        .select('*')
+        .single();
+      if (error || !data) {
+        throw new Error(error?.message ?? 'Could not update name.');
+      }
+      const updated: ReaderUser = {
+        id: data.id,
+        email: user.email,
+        name: data.name,
+        avatar_color: data.avatar_color,
+        created_at: data.created_at,
+        updated_at: data.updated_at,
+      };
+      setUser(updated);
+      return updated;
+    },
+    [user]
+  );
+
+  const logout = useCallback(async () => {
     const supabase = getSupabaseClient();
-
-    const { data: existing } = await supabase
-      .from('reader_users')
-      .select('*')
-      .eq('normalized_name', normalized)
-      .maybeSingle();
-
-    if (existing) {
-      const profile = existing as ReaderUser;
-      await loginAs(profile);
-      return profile;
-    }
-
-    const { data: created, error } = await supabase
-      .from('reader_users')
-      .insert({
-        name: cleanName,
-        normalized_name: normalized,
-        avatar_color: pickAvatarColor(cleanName),
-        last_active_at: new Date().toISOString(),
-      })
-      .select('*')
-      .single();
-
-    if (error || !created) {
-      throw new Error(error?.message ?? 'Could not create reader profile.');
-    }
-
-    const profile = created as ReaderUser;
-    setUser(profile);
-    persistLocalUser(profile);
-    return profile;
-  }, [loginAs]);
-
-  const renameProfile = useCallback(async (id: string, rawName: string): Promise<ReaderUser> => {
-    const cleanName = rawName.replace(/\s+/g, ' ').trim();
-    if (cleanName.length < 2) {
-      throw new Error('Name must have at least 2 characters.');
-    }
-    const normalized = cleanName.toLowerCase();
-    const supabase = getSupabaseClient();
-
-    const { data: updated, error } = await supabase
-      .from('reader_users')
-      .update({
-        name: cleanName,
-        normalized_name: normalized,
-      })
-      .eq('id', id)
-      .select('*')
-      .single();
-
-    if (error || !updated) {
-      throw new Error(
-        error?.code === '23505'
-          ? 'Another profile already uses that name.'
-          : error?.message ?? 'Could not rename profile.'
-      );
-    }
-
-    const profile = updated as ReaderUser;
-    if (user?.id === id) {
-      setUser(profile);
-      persistLocalUser(profile);
-    }
-    return profile;
-  }, [user]);
-
-  const deleteProfile = useCallback(async (id: string): Promise<void> => {
-    const supabase = getSupabaseClient();
-    const { error } = await supabase.from('reader_users').delete().eq('id', id);
-    if (error) {
-      throw new Error(error.message ?? 'Could not delete profile.');
-    }
-    if (user?.id === id) {
-      setUser(null);
-      persistLocalUser(null);
-    }
-  }, [user]);
-
-  const logout = useCallback(() => {
+    await supabase.auth.signOut();
+    setAccessToken(null);
     setUser(null);
-    persistLocalUser(null);
   }, []);
 
   const value = useMemo<UserSessionContextValue>(
-    () => ({ user, loading, loginAs, createAndLogin, renameProfile, deleteProfile, logout }),
-    [user, loading, loginAs, createAndLogin, renameProfile, deleteProfile, logout]
+    () => ({ user, accessToken, loading, signIn, signUp, renameCurrentUser, logout }),
+    [user, accessToken, loading, signIn, signUp, renameCurrentUser, logout]
   );
 
   return (

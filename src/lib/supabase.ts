@@ -26,9 +26,25 @@ export function getSupabaseClient(): SupabaseClient {
   if (!browserClient) {
     const { url, anonKey } = getSupabaseEnv();
     browserClient = createClient(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
     });
   }
 
   return browserClient;
+}
+
+export function createAuthedServerSupabase(accessToken: string): SupabaseClient {
+  const { url, anonKey } = getSupabaseEnv();
+  return createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  });
 }

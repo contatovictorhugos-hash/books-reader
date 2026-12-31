@@ -3,11 +3,11 @@ export type VocabDirection = 'en-pt' | 'pt-en';
 
 export interface ReaderUser {
   id: string;
+  email: string;
   name: string;
-  normalized_name: string;
   avatar_color: string;
   created_at: string;
-  last_active_at: string;
+  updated_at?: string;
 }
 
 export interface TocItem {
