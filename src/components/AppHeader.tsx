@@ -40,7 +40,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
           .from('vocab_entries')
           .select('id', { count: 'exact', head: true })
           .eq('user_id', user.id)
-          .in('mastery', ['learning', 'reviewing']);
+          .lte('next_review_at', new Date().toISOString());
         if (active && typeof count === 'number') {
           setReviewCount(count);
         }
@@ -121,7 +121,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                 href="/vocabulary"
                 title={
                   reviewCount !== null && reviewCount > 0
-                    ? `${reviewCount} words in Learning or Reviewing`
+                    ? `${reviewCount} words due today`
                     : 'Vocabulary notebook'
                 }
                 className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5 sm:py-1.5 sm:text-[13px]"
