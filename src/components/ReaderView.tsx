@@ -73,7 +73,9 @@ function highlightSavedTermsInHtml(html: string, terms: string[]): string {
 
   const unique = Array.from(
     new Set(terms.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2))
-  ).sort((a, b) => b.length - a.length);
+  )
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 150);
 
   if (unique.length === 0) return html;
 

@@ -25,11 +25,13 @@ const securityHeaders = [
       "base-uri 'self'",
       "frame-ancestors 'none'",
       "form-action 'self'",
+      'upgrade-insecure-requests',
     ].join('; '),
   },
 ];
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   images: {
     unoptimized: true,
   },

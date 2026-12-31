@@ -625,6 +625,10 @@ export class EpubReaderEngine {
         'button',
         'textarea',
         'select',
+        'foreignObject',
+        'animate',
+        'animateTransform',
+        'set',
       ],
       FORBID_ATTR: [
         'style',

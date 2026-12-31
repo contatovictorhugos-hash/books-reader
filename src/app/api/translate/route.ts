@@ -435,7 +435,9 @@ export async function POST(req: NextRequest) {
           provider,
           cached: true,
         };
-        return NextResponse.json(result);
+        return NextResponse.json(result, {
+          headers: { 'Cache-Control': 'no-store' },
+        });
       }
     } catch (err) {
       console.warn('Translation cache read failed:', err);
@@ -521,7 +523,9 @@ export async function POST(req: NextRequest) {
       cached: false,
     };
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (err) {
     console.error('Translate API error:', err);
     return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });

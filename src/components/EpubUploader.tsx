@@ -80,7 +80,7 @@ export function EpubUploader({ onUploaded, compact = false }: EpubUploaderProps)
       let coverPath: string | null = null;
       let coverUrl: string | null = null;
 
-      if (parsed.coverBlob) {
+      if (parsed.coverBlob && parsed.coverMimeType !== 'image/svg+xml') {
         setProgress(75);
         setStatus('Preserving cover art…');
         const ext = extensionFromMime(parsed.coverMimeType);
