@@ -1,8 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupabaseClient } from '@/lib/supabase';
+import { createAuthedServerSupabase, getSupabaseClient } from '@/lib/supabase';
 import type { BookLanguage, TranslationResult, VocabDirection } from '@/types/reader';
 
 export const runtime = 'nodejs';
+
+// Simple per-user sliding-window rate limiter (40 requests / 60s per instance)
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 40;
+const rateBuckets = new Map<string, number[]>();
+
+function isRateLimited(userId: string): boolean {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recent = (rateBuckets.get(userId) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_LIMIT_MAX) {
+    rateBuckets.set(userId, recent);
+    return true;
+  }
+  recent.push(now);
+  rateBuckets.set(userId, recent);
+  if (rateBuckets.size > 500) {
+    for (const [k, list] of rateBuckets.entries()) {
+      const pruned = list.filter((ts) => ts > cutoff);
+      if (pruned.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, pruned);
+    }
+  }
+  return false;
+}
 
 interface DictPhonetic {
   text?: string;
@@ -275,7 +300,42 @@ async function fetchEnglishDefinition(rawWord: string): Promise<EnglishLookupRes
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
+    // 1. Require valid Supabase Auth JWT
+    const authHeader = req.headers.get('authorization') ?? '';
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    const accessToken = match?.[1]?.trim();
+
+    if (!accessToken) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      );
+    }
+
+    const baseClient = getSupabaseClient();
+    const { data: userData, error: userErr } = await baseClient.auth.getUser(accessToken);
+    if (userErr || !userData?.user) {
+      return NextResponse.json(
+        { error: 'Invalid or expired session.' },
+        { status: 401 }
+      );
+    }
+
+    if (isRateLimited(userData.user.id)) {
+      return NextResponse.json(
+        { error: 'Too many lookup requests. Please wait a moment.' },
+        { status: 429 }
+      );
+    }
+
+    const parsedBody = await req.json();
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+      return NextResponse.json(
+        { error: 'Invalid request body.' },
+        { status: 400 }
+      );
+    }
+    const body = parsedBody as {
       text?: unknown;
       sourceLang?: unknown;
       targetLang?: unknown;
@@ -308,7 +368,7 @@ export async function POST(req: NextRequest) {
     const isPhrase = /\s/.test(normalizedTerm);
     const cacheKey = `${googleSl}:${googleTl}:${normalizedTerm}`;
 
-    const supabase = getSupabaseClient();
+    const supabase = createAuthedServerSupabase(accessToken);
 
     // 1. Check Supabase cache (with cache healing when English definition is missing)
     try {

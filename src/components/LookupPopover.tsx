@@ -30,7 +30,7 @@ export function LookupPopover({
   onSaved,
   alreadySaved = false,
 }: LookupPopoverProps) {
-  const { user } = useUserSession();
+  const { user, accessToken } = useUserSession();
   const [result, setResult] = useState<TranslationResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,10 +47,21 @@ export function LookupPopover({
     let active = true;
 
     const fetchTranslation = async () => {
+      if (!accessToken) {
+        if (active) {
+          setError('Please sign in again to translate.');
+          setLoading(false);
+          setFetchedFor(requestKey);
+        }
+        return;
+      }
       try {
         const res = await fetch('/api/translate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
           body: JSON.stringify({
             text: lookup.text,
             sourceLang: bookLanguage,
@@ -84,7 +95,7 @@ export function LookupPopover({
     return () => {
       active = false;
     };
-  }, [lookup.text, bookLanguage, targetLang, requestKey]);
+  }, [lookup.text, bookLanguage, targetLang, requestKey, accessToken]);
 
   const englishToSpeak = isReverse ? result?.translatedText ?? '' : lookup.text;
 

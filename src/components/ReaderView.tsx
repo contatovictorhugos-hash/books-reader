@@ -171,7 +171,7 @@ export function ReaderView({ bookId }: { bookId: string }) {
 
   useEffect(() => {
     let active = true;
-    void fetchRemotePreferences().then((remote) => {
+    void fetchRemotePreferences(user?.id).then((remote) => {
       if (active) {
         setPrefs(remote);
         applyThemeAttribute(remote.theme);
@@ -180,16 +180,16 @@ export function ReaderView({ bookId }: { bookId: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.id]);
 
   const updatePrefs = useCallback((patch: Partial<ReaderPreferences>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
       applyThemeAttribute(next.theme);
-      void saveRemotePreferences(next);
+      void saveRemotePreferences(next, user?.id);
       return next;
     });
-  }, []);
+  }, [user?.id]);
 
   const updateBookLanguage = useCallback(
     async (nextLang: BookLanguage) => {

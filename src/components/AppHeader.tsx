@@ -58,7 +58,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
     setTheme(nextTheme);
     applyThemeAttribute(nextTheme);
     const current = loadLocalPreferences();
-    void saveRemotePreferences({ ...current, theme: nextTheme });
+    void saveRemotePreferences({ ...current, theme: nextTheme }, user?.id);
   };
 
   return (
