@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Trash2 } from 'lucide-react';
+import { Search, Trash2, X } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { EpubUploader } from '@/components/EpubUploader';
@@ -91,6 +91,7 @@ export function LibraryView() {
   const [books, setBooks] = useState<BookRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -121,6 +122,21 @@ export function LibraryView() {
     };
   }, [user]);
 
+  const filteredBooks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return books;
+    return books.filter(
+      (b) =>
+        b.title.toLowerCase().includes(q) ||
+        b.author.toLowerCase().includes(q)
+    );
+  }, [books, search]);
+
+  const matchingIds = useMemo(
+    () => new Set(filteredBooks.map((b) => b.id)),
+    [filteredBooks]
+  );
+
   const handleDelete = async (book: BookRecord) => {
     if (!user) return;
     const confirmed = window.confirm(`Remove “${book.title}” from your library?`);
@@ -150,7 +166,7 @@ export function LibraryView() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-5 pb-20 pt-10 sm:px-8 sm:pt-12">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-20 pt-10 sm:px-8 sm:pt-12">
       {loading ? (
         <div className="space-y-10">
           <div className="space-y-3">
@@ -183,7 +199,7 @@ export function LibraryView() {
           </div>
         </div>
       ) : books.length === 0 ? (
-        <section className="animate-fade-up mx-auto max-w-3xl pt-4 sm:pt-8">
+        <section className="animate-fade-up mx-auto max-w-3xl pt-2 sm:pt-6">
           <div className="text-center">
             <p
               className="text-[11px] font-semibold uppercase tracking-[0.22em]"
@@ -270,8 +286,43 @@ export function LibraryView() {
             />
           </div>
 
-          {/* 1. Interactive Wooden Bookshelf */}
-          <WoodenBookshelf books={books} />
+          {/* Search bar synced with shelf & grid */}
+          <div className="relative mt-6">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
+              style={{ color: 'var(--muted)' }}
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search your library by title or author…"
+              aria-label="Search library by title or author"
+              className="w-full rounded-full border py-2.5 pl-11 pr-10 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+              style={{
+                borderColor: 'var(--border)',
+                backgroundColor: 'var(--surface)',
+                color: 'var(--ink)',
+              }}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 hover:opacity-75 cursor-pointer"
+                style={{ color: 'var(--muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 1. Illustrated Vertical Wooden Bookshelf */}
+          <WoodenBookshelf
+            books={books}
+            matchingIds={search.trim() ? matchingIds : undefined}
+          />
 
           {/* 2. Kindle-style Grid */}
           <section className="mt-14" aria-label="Kindle-style library grid">
@@ -283,80 +334,105 @@ export function LibraryView() {
                 className="text-[11px] font-semibold uppercase tracking-[0.2em]"
                 style={{ color: 'var(--muted)' }}
               >
-                All Volumes
+                {search.trim() ? 'Search Results' : 'All Volumes'}
               </h2>
               <span
                 className="font-editorial text-sm italic tabular-nums"
                 style={{ color: 'var(--muted)' }}
               >
-                {books.length} {books.length === 1 ? 'book' : 'books'}
+                {filteredBooks.length}{' '}
+                {filteredBooks.length === 1 ? 'book' : 'books'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 md:grid-cols-4">
-              {books.map((book) => {
-                const pct = Math.round(Math.max(0, Math.min(1, book.overall_progress)) * 100);
-                return (
-                  <article
-                    key={book.id}
-                    className="editorial-card group flex flex-col rounded-2xl p-3.5 transition-all duration-200 hover:-translate-y-1"
-                  >
-                    <Link href={`/read/${book.id}`} className="block">
-                      <BookCover book={book} />
-                    </Link>
-
-                    <div className="mt-4 flex-1 px-0.5">
-                      <Link href={`/read/${book.id}`}>
-                        <h3 className="font-editorial line-clamp-2 text-[16px] font-medium leading-snug transition-opacity group-hover:opacity-75">
-                          {book.title}
-                        </h3>
+            {filteredBooks.length === 0 ? (
+              <div className="editorial-card rounded-3xl px-6 py-14 text-center">
+                <p className="font-editorial text-2xl font-medium">
+                  No books match “{search}”
+                </p>
+                <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)' }}>
+                  Try searching with a different title or author name.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="mt-5 rounded-full border px-4 py-2 text-xs font-medium cursor-pointer hover:border-[var(--accent)]"
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    backgroundColor: 'var(--bg)',
+                  }}
+                >
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 md:grid-cols-4">
+                {filteredBooks.map((book) => {
+                  const pct = Math.round(
+                    Math.max(0, Math.min(1, book.overall_progress)) * 100
+                  );
+                  return (
+                    <article
+                      key={book.id}
+                      className="editorial-card group flex flex-col rounded-2xl p-3.5 transition-all duration-200 hover:-translate-y-1"
+                    >
+                      <Link href={`/read/${book.id}`} className="block">
+                        <BookCover book={book} />
                       </Link>
-                      <p
-                        className="mt-1 line-clamp-1 text-xs"
-                        style={{ color: 'var(--muted)' }}
-                      >
-                        {book.author}
-                      </p>
-                    </div>
 
-                    <div className="mt-4 px-0.5">
-                      <div
-                        className="h-[3px] w-full overflow-hidden rounded-full"
-                        style={{ backgroundColor: 'var(--surface-subtle)' }}
-                      >
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${pct}%`,
-                            backgroundColor: 'var(--accent)',
-                          }}
-                        />
-                      </div>
-                      <div
-                        className="mt-2.5 flex items-center justify-between gap-2 text-[11px] tabular-nums"
-                        style={{ color: 'var(--muted)' }}
-                      >
-                        <span className="truncate">
-                          {pct > 0
-                            ? `${formatProgress(book.overall_progress)} read`
-                            : `${book.chapter_count} ch · ${formatFileSize(book.file_size_bytes)}`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(book)}
-                          disabled={deletingId === book.id}
-                          aria-label={`Remove ${book.title}`}
-                          className="shrink-0 rounded-full p-1 opacity-50 transition-opacity hover:opacity-100 cursor-pointer"
+                      <div className="mt-4 flex-1 px-0.5">
+                        <Link href={`/read/${book.id}`}>
+                          <h3 className="font-editorial line-clamp-2 text-[16px] font-medium leading-snug transition-opacity group-hover:opacity-75">
+                            {book.title}
+                          </h3>
+                        </Link>
+                        <p
+                          className="mt-1 line-clamp-1 text-xs"
                           style={{ color: 'var(--muted)' }}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          {book.author}
+                        </p>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+
+                      <div className="mt-4 px-0.5">
+                        <div
+                          className="h-[3px] w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: 'var(--surface-subtle)' }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: 'var(--accent)',
+                            }}
+                          />
+                        </div>
+                        <div
+                          className="mt-2.5 flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          <span className="truncate">
+                            {pct > 0
+                              ? `${formatProgress(book.overall_progress)} read`
+                              : `${book.chapter_count} ch · ${formatFileSize(book.file_size_bytes)}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(book)}
+                            disabled={deletingId === book.id}
+                            aria-label={`Remove ${book.title}`}
+                            className="shrink-0 rounded-full p-1 opacity-50 transition-opacity hover:opacity-100 cursor-pointer"
+                            style={{ color: 'var(--muted)' }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}

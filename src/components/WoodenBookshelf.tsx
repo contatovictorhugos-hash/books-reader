@@ -4,12 +4,14 @@ import { useState } from 'react';
 import Link from 'next/link';
 import type { BookRecord } from '@/types/reader';
 
-const SPINE_PALETTES = [
-  { bg: '#2F3E4E', band: '#F4EDE0', accent: '#C47A53', text: '#F4EDE0' },
-  { bg: '#2D4739', band: '#F3ECE0', accent: '#C99B5E', text: '#F3ECE0' },
-  { bg: '#7E3E2A', band: '#F6EEE1', accent: '#E2B48D', text: '#F6EEE1' },
-  { bg: '#5E4627', band: '#F5EDE0', accent: '#DFBE8A', text: '#F5EDE0' },
-  { bg: '#4E3A4A', band: '#F4ECE2', accent: '#D6A199', text: '#F4ECE2' },
+// Discreet, sober monochrome-neutral spine palettes for resting books
+const SPINE_TONES = [
+  { bg: '#E6E0D4', band: '#C9BFA9', text: '#2E2924', border: '#9D9281' }, // warm stone
+  { bg: '#D6D1C7', band: '#B7B0A1', text: '#292521', border: '#8E8679' }, // oatmeal pebble
+  { bg: '#C9C3B8', band: '#A8A092', text: '#24211D', border: '#827A6E' }, // soft taupe
+  { bg: '#DDD6C7', band: '#C0B5A0', text: '#312B23', border: '#9A8E7A' }, // linen sand
+  { bg: '#46433E', band: '#615C55', text: '#F2EDE4', border: '#2E2B27' }, // slate charcoal
+  { bg: '#575148', band: '#736C61', text: '#F4EFE6', border: '#38342E' }, // muted umber
 ];
 
 function hashTitle(title: string): number {
@@ -20,7 +22,13 @@ function hashTitle(title: string): number {
   return h;
 }
 
-export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
+export function WoodenBookshelf({
+  books,
+  matchingIds,
+}: {
+  books: BookRecord[];
+  matchingIds?: Set<string>;
+}) {
   const [hoveredBook, setHoveredBook] = useState<BookRecord | null>(null);
 
   if (books.length === 0) return null;
@@ -29,21 +37,36 @@ export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
     ? Math.round(Math.max(0, Math.min(1, hoveredBook.overall_progress)) * 100)
     : 0;
 
+  const volumeLabel = `${books.length} ${books.length === 1 ? 'book' : 'books'} on shelf`;
+
   return (
-    <section className="mt-9" aria-label="Wooden bookshelf">
-      <div className="mb-3 flex min-h-[28px] items-center justify-between gap-3">
-        <p
-          className="text-[11px] font-semibold uppercase tracking-[0.2em]"
-          style={{ color: 'var(--muted)' }}
-        >
-          Bookshelf
-        </p>
+    <section className="mt-7" aria-label="Illustrated wooden bookshelf">
+      {/* Shelf header & unclipped hover tooltip */}
+      <div className="mb-3 flex min-h-[30px] flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <p
+            className="text-[11px] font-semibold uppercase tracking-[0.2em]"
+            style={{ color: 'var(--muted)' }}
+          >
+            Shelf Collection
+          </p>
+          <span
+            className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums"
+            style={{
+              borderColor: 'var(--border)',
+              backgroundColor: 'var(--surface)',
+              color: 'var(--ink-soft)',
+            }}
+          >
+            {volumeLabel}
+          </span>
+        </div>
 
         {hoveredBook ? (
           <div
-            className="animate-fade-up inline-flex max-w-[70%] items-center gap-2 rounded-full border px-3 py-1 text-xs"
+            className="animate-fade-up inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1 text-xs"
             style={{
-              borderColor: 'var(--border-strong)',
+              borderColor: 'var(--accent)',
               backgroundColor: 'var(--surface)',
               boxShadow: 'var(--shadow-card)',
             }}
@@ -52,7 +75,7 @@ export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
               {hoveredBook.title}
             </span>
             <span className="hidden truncate sm:inline" style={{ color: 'var(--muted)' }}>
-              {hoveredBook.author}
+              · {hoveredBook.author}
             </span>
             <span
               className="shrink-0 font-semibold tabular-nums"
@@ -63,115 +86,156 @@ export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
           </div>
         ) : (
           <p className="font-editorial text-xs italic" style={{ color: 'var(--muted)' }}>
-            Hover to inspect · Click to read
+            Hover a spine to inspect · Click to read
           </p>
         )}
       </div>
 
-      {/* Wooden bookcase container */}
+      {/* Lightly illustrated wooden bookcase frame */}
       <div
-        className="relative rounded-2xl border px-4 pt-8 pb-0 sm:px-7"
+        className="relative rounded-2xl border-2 pt-7"
         style={{
-          borderColor: 'color-mix(in srgb, #5A3B24 38%, var(--border))',
-          background:
-            'linear-gradient(180deg, rgba(60, 41, 27, 0.2) 0%, rgba(44, 29, 18, 0.34) 72%, rgba(30, 19, 11, 0.45) 100%), var(--surface-subtle)',
-          boxShadow: 'inset 0 12px 26px -14px rgba(0, 0, 0, 0.35), var(--shadow-card)',
+          borderColor: '#6D4C32',
+          backgroundColor: 'color-mix(in srgb, #E8D5BA 35%, var(--surface))',
+          boxShadow: '0 8px 20px -12px rgba(72, 48, 28, 0.28)',
         }}
       >
-        {/* Row of upright books */}
-        <div className="flex items-end gap-3 overflow-x-auto no-scrollbar pb-0 pt-3 sm:gap-4">
+        {/* Subtle illustrated back-wall panelling lines */}
+        <div
+          className="pointer-events-none absolute inset-x-3 top-3 bottom-6 rounded-t-xl opacity-30"
+          style={{
+            backgroundImage:
+              'repeating-linear-gradient(90deg, transparent, transparent 46px, rgba(109, 76, 50, 0.22) 46px, rgba(109, 76, 50, 0.22) 47px)',
+          }}
+        />
+
+        {/* Vertical book spines standing side by side | | | | */}
+        <div className="relative flex items-end gap-1.5 overflow-x-auto no-scrollbar px-5 pb-0 pt-3 sm:gap-2 sm:px-7">
           {books.map((book) => {
             const hash = hashTitle(book.title);
-            const palette = SPINE_PALETTES[hash % SPINE_PALETTES.length];
+            const tone = SPINE_TONES[hash % SPINE_TONES.length];
             const heightClass =
-              hash % 3 === 0 ? 'h-40 sm:h-44' : hash % 3 === 1 ? 'h-36 sm:h-40' : 'h-44 sm:h-48';
+              hash % 3 === 0 ? 'h-40' : hash % 3 === 1 ? 'h-36' : 'h-44';
+            const widthClass = hash % 2 === 0 ? 'w-11 sm:w-12' : 'w-10 sm:w-11';
             const isHovered = hoveredBook?.id === book.id;
+            const isDimmed = matchingIds !== undefined && !matchingIds.has(book.id);
             const pct = Math.round(Math.max(0, Math.min(1, book.overall_progress)) * 100);
 
             return (
-              <div
+              <Link
                 key={book.id}
-                className="relative shrink-0"
+                href={`/read/${book.id}`}
                 onMouseEnter={() => setHoveredBook(book)}
                 onMouseLeave={() =>
                   setHoveredBook((prev) => (prev?.id === book.id ? null : prev))
                 }
+                onFocus={() => setHoveredBook(book)}
+                onBlur={() =>
+                  setHoveredBook((prev) => (prev?.id === book.id ? null : prev))
+                }
+                aria-label={`${book.title} by ${book.author} (${pct}% read)`}
+                className={`group relative flex shrink-0 flex-col items-center justify-between rounded-t-[5px] border-2 border-b-0 py-2.5 transition-all duration-200 ${heightClass} ${widthClass} ${
+                  isHovered
+                    ? '-translate-y-3 shadow-lg'
+                    : isDimmed
+                    ? 'opacity-30'
+                    : 'hover:-translate-y-3'
+                }`}
+                style={{
+                  backgroundColor: isHovered ? 'var(--accent)' : tone.bg,
+                  borderColor: isHovered ? '#6D321C' : tone.border,
+                  color: isHovered ? '#FCFBF8' : tone.text,
+                  boxShadow: isHovered
+                    ? '0 10px 18px -8px rgba(109, 50, 28, 0.55)'
+                    : 'inset 3px 0 0 rgba(255, 255, 255, 0.16), inset -2px 0 0 rgba(0, 0, 0, 0.12)',
+                }}
               >
-                <Link
-                  href={`/read/${book.id}`}
-                  aria-label={`Open ${book.title}`}
-                  title={`${book.title} — ${book.author} (${pct}%)`}
-                  className={`book-cover-frame block w-24 sm:w-28 ${heightClass} rounded-b-[2px] rounded-t-[6px] transition-all duration-200 ${
-                    isHovered ? '-translate-y-2.5 ring-2 ring-[var(--accent)]' : ''
-                  }`}
-                  style={{ backgroundColor: palette.bg }}
-                >
-                  {book.cover_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={book.cover_url}
-                      alt={book.title}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full flex-col justify-between p-2.5">
-                      <div
-                        className="h-[1px] w-full opacity-40"
-                        style={{ backgroundColor: palette.text }}
-                      />
-                      <div
-                        className="rounded-[2px] px-2 py-2"
-                        style={{ backgroundColor: palette.band }}
-                      >
-                        <p
-                          className="font-editorial line-clamp-3 text-[11px] font-medium leading-tight"
-                          style={{ color: '#1C1917' }}
-                        >
-                          {book.title}
-                        </p>
-                      </div>
-                      <p
-                        className="truncate text-[8px] uppercase tracking-[0.18em] opacity-75"
-                        style={{ color: palette.text }}
-                      >
-                        {book.author}
-                      </p>
-                    </div>
-                  )}
+                {/* Decorative top spine band */}
+                <span
+                  className="h-[3px] w-full opacity-80"
+                  style={{
+                    backgroundColor: isHovered ? 'rgba(255,255,255,0.45)' : tone.band,
+                  }}
+                />
 
-                  {pct > 0 && (
-                    <div
-                      className="absolute bottom-0 left-0 right-0 h-[3px]"
-                      style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
-                    >
-                      <div
-                        className="h-full"
-                        style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }}
-                      />
-                    </div>
-                  )}
-                </Link>
-              </div>
+                {/* Vertical title */}
+                <span className="book-spine-text my-1.5 flex-1 overflow-hidden text-ellipsis whitespace-nowrap px-0.5 font-editorial text-[11px] font-medium leading-none tracking-[0.01em]">
+                  {book.title}
+                </span>
+
+                {/* Bottom band + tiny reading progress dot */}
+                <div className="flex w-full flex-col items-center gap-1.5">
+                  <span
+                    className="h-[3px] w-full opacity-80"
+                    style={{
+                      backgroundColor: isHovered ? 'rgba(255,255,255,0.45)' : tone.band,
+                    }}
+                  />
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    title={`${pct}% read`}
+                    style={{
+                      backgroundColor:
+                        pct > 0
+                          ? isHovered
+                            ? '#FCFBF8'
+                            : 'var(--accent)'
+                          : 'transparent',
+                    }}
+                  />
+                </div>
+              </Link>
             );
           })}
+
+          {/* Subtle illustrated bookend */}
+          <div
+            className="ml-1 hidden h-20 w-3 shrink-0 rounded-t-sm border-2 border-b-0 sm:block"
+            style={{
+              backgroundColor: '#9C714A',
+              borderColor: '#5B3D24',
+            }}
+            aria-hidden="true"
+          />
         </div>
 
-        {/* Wooden plank surface + beveled front edge */}
-        <div className="relative -mx-4 overflow-hidden rounded-b-2xl sm:-mx-7">
+        {/* Illustrated wooden shelf plank with hand-drawn grain & rounded lip */}
+        <div
+          className="relative overflow-hidden rounded-b-[14px] border-t-2"
+          style={{ borderColor: '#5B3D24' }}
+        >
           <div
-            className="h-3.5 w-full"
+            className="relative h-4 w-full"
             style={{
               background:
-                'linear-gradient(180deg, #9C6E44 0%, #815532 55%, #6B4426 100%)',
-              boxShadow: 'inset 0 2px 3px rgba(255, 232, 200, 0.28)',
+                'linear-gradient(180deg, #D9AF80 0%, #C79662 65%, #B5824E 100%)',
             }}
-          />
+          >
+            <svg
+              viewBox="0 0 600 16"
+              preserveAspectRatio="none"
+              className="h-full w-full opacity-35"
+              aria-hidden="true"
+            >
+              <path
+                d="M0 5 Q90 2, 180 6 T360 5 T540 7 L600 5"
+                fill="none"
+                stroke="#6D4C32"
+                strokeWidth="1.2"
+              />
+              <path
+                d="M0 11 Q120 14, 240 10 T480 12 L600 10"
+                fill="none"
+                stroke="#6D4C32"
+                strokeWidth="1"
+              />
+            </svg>
+          </div>
           <div
             className="h-2.5 w-full"
             style={{
               background:
-                'linear-gradient(180deg, #5A381E 0%, #3E2614 100%)',
-              boxShadow: '0 6px 14px rgba(0, 0, 0, 0.28)',
+                'linear-gradient(180deg, #8F643D 0%, #734E2D 100%)',
             }}
           />
         </div>

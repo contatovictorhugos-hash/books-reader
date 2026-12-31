@@ -1,11 +1,11 @@
 {
-  "name": "Folio — English EPUB Reader",
-  "short_name": "Folio",
+  "name": "Index — English EPUB Reader",
+  "short_name": "Index",
   "description": "Minimalist English EPUB reader with instant Portuguese lookup and vocabulary notebook.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FAF9F6",
-  "theme_color": "#B85D3B",
+  "background_color": "#F6F3EC",
+  "theme_color": "#B85635",
   "icons": [
     {
       "src": "/icon.svg",

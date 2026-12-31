@@ -1,20 +1,24 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Loader2, Plus, Search, User } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase';
-import { useUserSession } from '@/lib/user-session';
+import { getProfileInitials, useUserSession } from '@/lib/user-session';
 import type { ReaderUser } from '@/types/reader';
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 export function LoginGate({ children }: { children: React.ReactNode }) {
-  const { user, loading, loginAs, createAndLogin } = useUserSession();
+  const { user, loading, loginAs, createAndLogin, renameProfile, deleteProfile } =
+    useUserSession();
   const [profiles, setProfiles] = useState<ReaderUser[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -22,6 +26,10 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+  const [managingId, setManagingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (loading || user) return;
@@ -58,7 +66,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-[70vh] items-center justify-center">
+      <div className="flex flex-1 items-center justify-center py-20">
         <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent)' }} />
       </div>
     );
@@ -76,7 +84,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     setError(null);
     const trimmed = nameInput.trim();
     if (trimmed.length < 2) {
-      setError('Digite um nome com pelo menos 2 caracteres.');
+      setError('Enter a name with at least 2 characters.');
       return;
     }
 
@@ -85,32 +93,67 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
       await createAndLogin(trimmed);
       setNameInput('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível criar o perfil.');
+      setError(err instanceof Error ? err.message : 'Could not create profile.');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleSaveRename = async (id: string) => {
+    setError(null);
+    setManagingId(id);
+    try {
+      const updated = await renameProfile(id, editValue);
+      setProfiles((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      setEditingId(null);
+      setEditValue('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename profile.');
+    } finally {
+      setManagingId(null);
+    }
+  };
+
+  const handleDeleteProfile = async (profile: ReaderUser) => {
+    const ok = window.confirm(
+      `Delete profile “${profile.name}” along with its books and saved vocabulary?`
+    );
+    if (!ok) return;
+    setError(null);
+    setManagingId(profile.id);
+    try {
+      await deleteProfile(profile.id);
+      setProfiles((prev) => prev.filter((p) => p.id !== profile.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete profile.');
+    } finally {
+      setManagingId(null);
+    }
+  };
+
   return (
-    <main className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-5xl items-center justify-center px-5 py-14 sm:px-8">
+    <main className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-5 py-8 sm:px-8 sm:py-10">
       <div className="animate-fade-up w-full max-w-md">
         {/* Emblem & Heading */}
         <div className="text-center">
-          <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm" style={{ backgroundColor: 'var(--accent)' }}>
-            <svg
-              viewBox="0 0 28 28"
-              width={28}
-              height={28}
-              aria-hidden="true"
-            >
-              <path
-                d="M6.5 7.5c2.6-.6 5.2-.1 7.5 1.5 2.3-1.6 4.9-2.1 7.5-1.5v13c-2.6-.6-5.2-.1-7.5 1.4-2.3-1.5-4.9-2-7.5-1.4v-13Z"
-                fill="none"
-                stroke="#FCFBF8"
-                strokeWidth="1.7"
-                strokeLinejoin="round"
+          <div
+            className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <svg viewBox="0 0 28 28" width={28} height={28} aria-hidden="true">
+              <rect x="6" y="7" width="4" height="14" rx="1.2" fill="#FCFBF8" />
+              <rect x="11.5" y="5" width="4" height="16" rx="1.2" fill="#FCFBF8" fillOpacity="0.92" />
+              <rect
+                x="17"
+                y="8"
+                width="4"
+                height="13"
+                rx="1.2"
+                transform="rotate(-9 17 8)"
+                fill="#FCFBF8"
+                fillOpacity="0.82"
               />
-              <line x1="14" y1="9" x2="14" y2="21.9" stroke="#FCFBF8" strokeWidth="1.5" />
+              <rect x="5" y="21.5" width="18" height="1.8" rx="0.9" fill="#FCFBF8" fillOpacity="0.72" />
             </svg>
           </div>
 
@@ -118,9 +161,9 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
             className="text-[11px] font-semibold uppercase tracking-[0.22em]"
             style={{ color: 'var(--accent)' }}
           >
-            {mustCreateFirst ? 'Welcome to Folio' : 'Personal Reading Room'}
+            {mustCreateFirst ? 'Welcome to Index' : 'Personal Reading Room'}
           </p>
-          <h1 className="font-editorial mt-2.5 text-3xl font-medium tracking-[-0.02em] sm:text-4xl">
+          <h1 className="font-editorial mt-2 text-3xl font-medium tracking-[-0.02em] sm:text-4xl">
             {mustCreateFirst
               ? 'Create your reading profile'
               : creating
@@ -129,7 +172,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           </h1>
           <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
             {mustCreateFirst
-              ? 'Just enter your name to keep your books, progress, and vocabulary organized separately.'
+              ? 'Enter your name to keep your books, progress, and vocabulary organized separately.'
               : creating
               ? 'Enter your name to start your own shelf and vocabulary notebook.'
               : 'Choose an existing shelf or create a new profile with just a name.'}
@@ -137,9 +180,9 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Card */}
-        <div className="editorial-card mt-8 rounded-3xl p-6 sm:p-7">
+        <div className="editorial-card mt-7 rounded-3xl p-6 sm:p-7">
           {profilesLoading ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 py-10">
+            <div className="flex flex-col items-center justify-center gap-2.5 py-8">
               <Loader2 className="h-5 w-5 animate-spin" style={{ color: 'var(--accent)' }} />
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
                 Loading profiles…
@@ -149,7 +192,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <div>
                 <label
-                  htmlFor="folio-reader-name"
+                  htmlFor="index-reader-name"
                   className="mb-1.5 block text-xs font-medium uppercase tracking-[0.14em]"
                   style={{ color: 'var(--muted)' }}
                 >
@@ -161,7 +204,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
                     style={{ color: 'var(--muted)' }}
                   />
                   <input
-                    id="folio-reader-name"
+                    id="index-reader-name"
                     type="text"
                     autoFocus
                     maxLength={60}
@@ -239,40 +282,134 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
                 </div>
               )}
 
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
-                {filteredProfiles.map((profile) => (
-                  <button
-                    key={profile.id}
-                    type="button"
-                    onClick={() => void loginAs(profile)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-all hover:border-[var(--accent)] cursor-pointer"
-                    style={{
-                      borderColor: 'var(--border)',
-                      backgroundColor: 'var(--bg)',
-                    }}
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                        style={{ backgroundColor: profile.avatar_color }}
+              {error && (
+                <p className="text-xs font-medium" style={{ color: 'var(--accent)' }}>
+                  {error}
+                </p>
+              )}
+
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
+                {filteredProfiles.map((profile) => {
+                  const isEditing = editingId === profile.id;
+                  const isBusy = managingId === profile.id;
+
+                  if (isEditing) {
+                    return (
+                      <div
+                        key={profile.id}
+                        className="flex items-center gap-2 rounded-2xl border px-3 py-2.5"
+                        style={{
+                          borderColor: 'var(--accent)',
+                          backgroundColor: 'var(--bg)',
+                        }}
                       >
-                        {getInitials(profile.name)}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate font-editorial text-lg font-medium leading-tight">
-                          {profile.name}
-                        </p>
-                        <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                          Open shelf
-                        </p>
+                        <input
+                          type="text"
+                          autoFocus
+                          maxLength={60}
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSaveRename(profile.id);
+                            if (e.key === 'Escape') {
+                              setEditingId(null);
+                              setEditValue('');
+                            }
+                          }}
+                          aria-label="New profile name"
+                          className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-sm outline-none focus:border-[var(--accent)]"
+                          style={{
+                            borderColor: 'var(--border-strong)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--ink)',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSaveRename(profile.id)}
+                          aria-label="Save new name"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full cursor-pointer"
+                          style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditValue('');
+                          }}
+                          aria-label="Cancel rename"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border cursor-pointer"
+                          style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={profile.id}
+                      className="group flex items-center gap-1.5 rounded-2xl border px-3 py-2.5 transition-all hover:border-[var(--accent)]"
+                      style={{
+                        borderColor: 'var(--border)',
+                        backgroundColor: 'var(--bg)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void loginAs(profile)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                      >
+                        <span
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                          style={{ backgroundColor: profile.avatar_color }}
+                        >
+                          {getProfileInitials(profile.name)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-editorial text-lg font-medium leading-tight">
+                            {profile.name}
+                          </p>
+                          <p className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                            Open shelf
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(profile.id);
+                            setEditValue(profile.name);
+                            setError(null);
+                          }}
+                          aria-label={`Rename ${profile.name}`}
+                          title="Rename profile"
+                          className="flex h-7 w-7 items-center justify-center rounded-full opacity-45 transition-opacity hover:opacity-100 cursor-pointer"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteProfile(profile)}
+                          aria-label={`Delete ${profile.name}`}
+                          title="Delete profile"
+                          className="flex h-7 w-7 items-center justify-center rounded-full opacity-45 transition-opacity hover:opacity-100 cursor-pointer"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
-                    <ArrowRight
-                      className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
-                      style={{ color: 'var(--muted)' }}
-                    />
-                  </button>
-                ))}
+                  );
+                })}
 
                 {filteredProfiles.length === 0 && (
                   <p className="py-6 text-center text-sm" style={{ color: 'var(--muted)' }}>

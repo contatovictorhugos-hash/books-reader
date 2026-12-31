@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { LogOut } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getSupabaseClient } from '@/lib/supabase';
-import { useUserSession } from '@/lib/user-session';
+import { getProfileInitials, useUserSession } from '@/lib/user-session';
 import {
   DEFAULT_PREFERENCES,
   applyThemeAttribute,
@@ -20,17 +20,10 @@ const THEME_SWATCHES: Array<{ id: ReaderTheme; label: string; color: string }> =
   { id: 'dark', label: 'Night ink theme', color: '#1F1E1B' },
 ];
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 export function AppHeader({ initialVocabCount }: { initialVocabCount?: number }) {
   const pathname = usePathname();
   const { user, logout } = useUserSession();
-  const [vocabCount, setVocabCount] = useState<number | null>(
+  const [reviewCount, setReviewCount] = useState<number | null>(
     typeof initialVocabCount === 'number' ? initialVocabCount : null
   );
   const [theme, setTheme] = useState<ReaderTheme>(() =>
@@ -46,9 +39,10 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
         const { count } = await supabase
           .from('vocab_entries')
           .select('id', { count: 'exact', head: true })
-          .eq('user_id', user.id);
+          .eq('user_id', user.id)
+          .in('mastery', ['learning', 'reviewing']);
         if (active && typeof count === 'number') {
-          setVocabCount(count);
+          setReviewCount(count);
         }
       } catch {
         // Silent badge failure
@@ -85,17 +79,22 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
             aria-hidden="true"
           >
             <rect width="28" height="28" rx="8" fill="var(--accent)" />
-            <path
-              d="M7.5 8.5c2.4-.5 4.7-.1 6.5 1.3 1.8-1.4 4.1-1.8 6.5-1.3v11c-2.4-.5-4.7-.1-6.5 1.2-1.8-1.3-4.1-1.7-6.5-1.2v-11Z"
-              fill="none"
-              stroke="#FCFBF8"
-              strokeWidth="1.5"
-              strokeLinejoin="round"
+            <rect x="6" y="7" width="4" height="14" rx="1.1" fill="#FCFBF8" />
+            <rect x="11.5" y="5" width="4" height="16" rx="1.1" fill="#FCFBF8" fillOpacity="0.92" />
+            <rect
+              x="17"
+              y="8"
+              width="4"
+              height="13"
+              rx="1.1"
+              transform="rotate(-9 17 8)"
+              fill="#FCFBF8"
+              fillOpacity="0.82"
             />
-            <line x1="14" y1="9.8" x2="14" y2="20.7" stroke="#FCFBF8" strokeWidth="1.35" />
+            <rect x="5" y="21.5" width="18" height="1.6" rx="0.8" fill="#FCFBF8" fillOpacity="0.72" />
           </svg>
           <span className="font-editorial text-[21px] font-medium tracking-[-0.02em]">
-            Folio
+            Index
           </span>
         </Link>
 
@@ -120,6 +119,11 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
               </Link>
               <Link
                 href="/vocabulary"
+                title={
+                  reviewCount !== null && reviewCount > 0
+                    ? `${reviewCount} words in Learning or Reviewing`
+                    : 'Vocabulary notebook'
+                }
                 className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5 sm:py-1.5 sm:text-[13px]"
                 style={{
                   backgroundColor:
@@ -128,7 +132,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                 }}
               >
                 <span>Vocabulary</span>
-                {vocabCount !== null && vocabCount > 0 && (
+                {reviewCount !== null && reviewCount > 0 && (
                   <span
                     className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums"
                     style={{
@@ -136,7 +140,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                       color: 'var(--accent)',
                     }}
                   >
-                    {vocabCount}
+                    {reviewCount}
                   </span>
                 )}
               </Link>
@@ -145,7 +149,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
 
           {/* 3-dot paper theme switcher */}
           <div
-            className="hidden sm:flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1.5"
+            className="hidden shrink-0 items-center gap-1.5 rounded-full border px-2 py-1.5 sm:flex"
             style={{
               borderColor: 'var(--border)',
               backgroundColor: 'color-mix(in srgb, var(--surface) 85%, transparent)',
@@ -179,6 +183,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
             <button
               type="button"
               onClick={logout}
+              aria-label={`Switch profile (signed in as ${user.name})`}
               title={`Switch profile (signed in as ${user.name})`}
               className="flex shrink-0 items-center gap-1.5 rounded-full border py-1 pl-1 pr-2 text-xs font-medium transition-colors hover:border-[var(--accent)] cursor-pointer sm:pr-2.5"
               style={{
@@ -191,7 +196,7 @@ export function AppHeader({ initialVocabCount }: { initialVocabCount?: number })
                 className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-semibold text-white"
                 style={{ backgroundColor: user.avatar_color }}
               >
-                {getInitials(user.name)}
+                {getProfileInitials(user.name)}
               </span>
               <span className="hidden max-w-[90px] truncate md:inline">{user.name}</span>
               <LogOut className="h-3 w-3 opacity-65" />

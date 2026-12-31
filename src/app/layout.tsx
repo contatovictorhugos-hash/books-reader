@@ -18,7 +18,7 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
-  title: 'Folio — Reading & Vocabulary',
+  title: 'Index — Reading & Vocabulary',
   description:
     'Minimalist English EPUB reader with instant Portuguese lookup, English definitions, pronunciation, and a personal vocabulary notebook.',
   manifest: '/manifest.webmanifest',
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Folio',
+    title: 'Index',
   },
 };
 
@@ -42,7 +42,7 @@ export const viewport: Viewport = {
 const themeInitScript = `
 (function() {
   try {
-    var raw = localStorage.getItem('folio-reader-prefs-v1');
+    var raw = localStorage.getItem('index-reader-prefs-v1') || localStorage.getItem('folio-reader-prefs-v1');
     var theme = 'light';
     if (raw) {
       var parsed = JSON.parse(raw);
@@ -51,8 +51,10 @@ const themeInitScript = `
       }
     }
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
   } catch (e) {
     document.documentElement.setAttribute('data-theme', 'light');
+    document.documentElement.style.colorScheme = 'light';
   }
 })();
 `;

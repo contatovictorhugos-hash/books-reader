@@ -142,11 +142,11 @@ export function LookupPopover({
 
   const isLoading = loading || fetchedFor !== lookup.text;
 
-  const popoverWidth = 360;
+  const popoverWidth = 370;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
   const isDesktop = vw >= 640;
-  const placeAbove = lookup.rect.bottom + 300 > vh && lookup.rect.top > 280;
+  const placeAbove = lookup.rect.bottom + 310 > vh && lookup.rect.top > 280;
 
   const desktopLeft = Math.max(
     16,
@@ -168,7 +168,7 @@ export function LookupPopover({
         data-lookup-popover="true"
         role="dialog"
         aria-label={`Lookup ${lookup.text}`}
-        className={`fixed z-50 w-full bottom-0 left-0 right-0 rounded-t-3xl border p-6 sm:w-[360px] sm:bottom-auto sm:right-auto sm:rounded-2xl sm:p-5 ${
+        className={`fixed z-50 w-full bottom-0 left-0 right-0 rounded-t-3xl border p-6 sm:w-[370px] sm:bottom-auto sm:right-auto sm:rounded-2xl sm:p-5 ${
           isDesktop && placeAbove ? 'animate-popover-in-above' : 'animate-popover-in'
         }`}
         style={{
@@ -191,14 +191,25 @@ export function LookupPopover({
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
+            {lookup.isPhrase && (
+              <span
+                className="mb-1.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em]"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
+                Expression
+              </span>
+            )}
             <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="font-editorial text-[24px] font-medium leading-tight tracking-[-0.015em] break-words">
+              <h3 className="font-editorial text-[22px] font-medium leading-tight tracking-[-0.015em] break-words">
                 {lookup.text}
               </h3>
               <button
                 type="button"
                 onClick={handlePronounce}
-                aria-label="Pronounce in English"
+                aria-label={`Pronounce ${lookup.text} in English`}
                 title="Pronounce (English)"
                 className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all cursor-pointer ${
                   speaking ? 'scale-105' : 'hover:opacity-80'
@@ -228,7 +239,7 @@ export function LookupPopover({
                 )}
                 {result.partOfSpeech && (
                   <span
-                    className="font-editorial text-xs italic"
+                    className="text-xs font-medium"
                     style={{ color: 'var(--muted)' }}
                   >
                     {result.partOfSpeech}
@@ -241,7 +252,7 @@ export function LookupPopover({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Close lookup popover"
             className="rounded-full p-1.5 transition-colors hover:opacity-75 cursor-pointer"
             style={{ color: 'var(--muted)' }}
           >
@@ -279,7 +290,7 @@ export function LookupPopover({
                   Português
                 </p>
                 <p
-                  className="mt-1 text-[19px] font-medium leading-snug tracking-[-0.01em]"
+                  className="mt-1 text-[18px] font-medium not-italic leading-snug tracking-[-0.01em]"
                   style={{ color: 'var(--accent)' }}
                 >
                   {result.translationPt}
@@ -299,14 +310,14 @@ export function LookupPopover({
                   </p>
                   {result.definitionEn ? (
                     <p
-                      className="mt-1 font-editorial text-[15px] leading-relaxed"
+                      className="mt-1 text-[14px] not-italic leading-relaxed"
                       style={{ color: 'var(--ink-soft)' }}
                     >
                       {result.definitionEn}
                     </p>
                   ) : (
                     <p
-                      className="mt-1 font-editorial text-xs italic"
+                      className="mt-1 text-xs not-italic"
                       style={{ color: 'var(--muted)' }}
                     >
                       No English dictionary entry for this form.
@@ -324,8 +335,8 @@ export function LookupPopover({
                   }}
                 >
                   <p
-                    className="line-clamp-2 font-editorial text-[12.5px] italic leading-relaxed"
-                    style={{ color: 'var(--muted)' }}
+                    className="line-clamp-2 text-[12.5px] not-italic leading-relaxed"
+                    style={{ color: 'var(--ink-soft)' }}
                   >
                     “{lookup.contextSentence}”
                   </p>
@@ -353,7 +364,13 @@ export function LookupPopover({
                   ) : (
                     <Bookmark className="h-3.5 w-3.5" />
                   )}
-                  <span>{saved ? 'Saved to notebook' : 'Save to notebook'}</span>
+                  <span>
+                    {saved
+                      ? 'Saved to notebook'
+                      : result.isPhrase
+                      ? 'Save expression'
+                      : 'Save to notebook'}
+                  </span>
                 </button>
               </div>
             </div>

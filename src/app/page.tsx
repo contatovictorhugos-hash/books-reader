@@ -5,7 +5,7 @@ import { LibraryView } from '@/components/LibraryView';
 
 export default function HomePage() {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-[100svh] flex-col">
       <AppHeader />
       <LoginGate>
         <LibraryView />

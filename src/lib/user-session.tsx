@@ -11,16 +11,25 @@ import {
 import { getSupabaseClient } from '@/lib/supabase';
 import type { ReaderUser } from '@/types/reader';
 
-const STORAGE_KEY = 'folio-active-user-v1';
-const COOKIE_NAME = 'folio_user_id';
+const STORAGE_KEY = 'index-active-user-v1';
+const LEGACY_STORAGE_KEY = 'folio-active-user-v1';
+const COOKIE_NAME = 'index_user_id';
+const LEGACY_COOKIE_NAME = 'folio_user_id';
 
 const AVATAR_COLORS = [
-  '#B85635', // terracotta
-  '#2D4739', // deep forest
-  '#2F3E4E', // slate navy
-  '#7E5D34', // warm ochre
-  '#6E3D4B', // muted plum
+  '#B85635',
+  '#2D4739',
+  '#2F3E4E',
+  '#7E5D34',
+  '#6E3D4B',
 ];
+
+export function getProfileInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 function pickAvatarColor(name: string): string {
   let hash = 0;
@@ -38,29 +47,35 @@ function setSessionCookie(userId: string | null) {
     )}; path=/; max-age=31536000; samesite=lax`;
   } else {
     document.cookie = `${COOKIE_NAME}=; path=/; max-age=0; samesite=lax`;
+    document.cookie = `${LEGACY_COOKIE_NAME}=; path=/; max-age=0; samesite=lax`;
   }
 }
 
 function readCookieUserId(): string | null {
   if (typeof document === 'undefined') return null;
-  const match = document.cookie
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${COOKIE_NAME}=`));
-  if (!match) return null;
-  return decodeURIComponent(match.slice(COOKIE_NAME.length + 1)) || null;
+  const parts = document.cookie.split(';').map((part) => part.trim());
+  for (const name of [COOKIE_NAME, LEGACY_COOKIE_NAME]) {
+    const match = parts.find((part) => part.startsWith(`${name}=`));
+    if (match) {
+      const value = decodeURIComponent(match.slice(name.length + 1));
+      if (value) return value;
+    }
+  }
+  return null;
 }
 
 function readStoredUserId(): string | null {
   if (typeof window === 'undefined') return null;
-  try {
-    const fromStorage = window.localStorage.getItem(STORAGE_KEY);
-    if (fromStorage) {
-      const parsed = JSON.parse(fromStorage) as Partial<ReaderUser>;
-      if (parsed?.id) return parsed.id;
+  for (const key of [STORAGE_KEY, LEGACY_STORAGE_KEY]) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ReaderUser>;
+        if (parsed?.id) return parsed.id;
+      }
+    } catch {
+      // Ignore malformed storage
     }
-  } catch {
-    // Fall back to cookie
   }
   return readCookieUserId();
 }
@@ -72,9 +87,10 @@ function persistLocalUser(user: ReaderUser | null) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
     } else {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     }
   } catch {
-    // Ignore storage quota errors
+    // Ignore quota errors
   }
   setSessionCookie(user?.id ?? null);
 }
@@ -84,6 +100,8 @@ interface UserSessionContextValue {
   loading: boolean;
   loginAs: (profile: ReaderUser) => Promise<void>;
   createAndLogin: (name: string) => Promise<ReaderUser>;
+  renameProfile: (id: string, newName: string) => Promise<ReaderUser>;
+  deleteProfile: (id: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -159,7 +177,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const normalized = cleanName.toLowerCase();
     const supabase = getSupabaseClient();
 
-    // If profile already exists with this name, sign right into it
     const { data: existing } = await supabase
       .from('reader_users')
       .select('*')
@@ -193,14 +210,60 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     return profile;
   }, [loginAs]);
 
+  const renameProfile = useCallback(async (id: string, rawName: string): Promise<ReaderUser> => {
+    const cleanName = rawName.replace(/\s+/g, ' ').trim();
+    if (cleanName.length < 2) {
+      throw new Error('Name must have at least 2 characters.');
+    }
+    const normalized = cleanName.toLowerCase();
+    const supabase = getSupabaseClient();
+
+    const { data: updated, error } = await supabase
+      .from('reader_users')
+      .update({
+        name: cleanName,
+        normalized_name: normalized,
+      })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error || !updated) {
+      throw new Error(
+        error?.code === '23505'
+          ? 'Another profile already uses that name.'
+          : error?.message ?? 'Could not rename profile.'
+      );
+    }
+
+    const profile = updated as ReaderUser;
+    if (user?.id === id) {
+      setUser(profile);
+      persistLocalUser(profile);
+    }
+    return profile;
+  }, [user]);
+
+  const deleteProfile = useCallback(async (id: string): Promise<void> => {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('reader_users').delete().eq('id', id);
+    if (error) {
+      throw new Error(error.message ?? 'Could not delete profile.');
+    }
+    if (user?.id === id) {
+      setUser(null);
+      persistLocalUser(null);
+    }
+  }, [user]);
+
   const logout = useCallback(() => {
     setUser(null);
     persistLocalUser(null);
   }, []);
 
   const value = useMemo<UserSessionContextValue>(
-    () => ({ user, loading, loginAs, createAndLogin, logout }),
-    [user, loading, loginAs, createAndLogin, logout]
+    () => ({ user, loading, loginAs, createAndLogin, renameProfile, deleteProfile, logout }),
+    [user, loading, loginAs, createAndLogin, renameProfile, deleteProfile, logout]
   );
 
   return (

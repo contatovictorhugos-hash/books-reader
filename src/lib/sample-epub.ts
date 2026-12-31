@@ -72,7 +72,7 @@ const NAV_XHTML = `<?xml version="1.0" encoding="utf-8"?>
 const CONTENT_OPF = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:uuid:folio-sample-tell-tale-heart</dc:identifier>
+    <dc:identifier id="uid">urn:uuid:index-sample-tell-tale-heart</dc:identifier>
     <dc:title>The Tell-Tale Heart</dc:title>
     <dc:creator>Edgar Allan Poe</dc:creator>
     <dc:language>en</dc:language>

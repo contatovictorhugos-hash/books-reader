@@ -1,11 +1,12 @@
 import type { ReaderPreferences } from '@/types/reader';
 import { getSupabaseClient } from '@/lib/supabase';
 
-const STORAGE_KEY = 'folio-reader-prefs-v1';
+const STORAGE_KEY = 'index-reader-prefs-v1';
+const LEGACY_STORAGE_KEY = 'folio-reader-prefs-v1';
 
 export const DEFAULT_PREFERENCES: ReaderPreferences = {
   id: 'default',
-  theme: 'sepia',
+  theme: 'light',
   font_size: 19,
   line_height: 1.75,
   column_width: 680,
@@ -15,7 +16,9 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
 export function loadLocalPreferences(): ReaderPreferences {
   if (typeof window === 'undefined') return DEFAULT_PREFERENCES;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(raw) as Partial<ReaderPreferences>;
     return {
@@ -39,6 +42,7 @@ export function saveLocalPreferences(prefs: ReaderPreferences): void {
 export function applyThemeAttribute(theme: ReaderPreferences['theme']): void {
   if (typeof document === 'undefined') return;
   document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
 }
 
 export async function fetchRemotePreferences(): Promise<ReaderPreferences> {

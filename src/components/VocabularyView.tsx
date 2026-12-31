@@ -35,7 +35,7 @@ function highlightTerm(sentence: string, term: string) {
     part.toLowerCase() === term.toLowerCase() ? (
       <mark
         key={i}
-        className="rounded px-1 font-medium not-italic"
+        className="rounded px-1 font-medium"
         style={{ backgroundColor: 'var(--highlight)', color: 'var(--ink)' }}
       >
         {part}
@@ -134,7 +134,6 @@ export function VocabularyView() {
   const activeCard = filtered[cardIndex] ?? filtered[0] ?? null;
   const safeCardIndex = activeCard ? filtered.indexOf(activeCard) : 0;
 
-  // Keyboard shortcuts for flashcard review studio
   useEffect(() => {
     if (mode !== 'flashcards' || !activeCard || filtered.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -167,7 +166,7 @@ export function VocabularyView() {
   };
 
   return (
-    <main className="mx-auto max-w-5xl px-5 pb-28 pt-10 sm:px-8 sm:pt-14 animate-fade-up">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-24 pt-10 sm:px-8 sm:pt-12 animate-fade-up">
       {/* Header row */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -255,11 +254,11 @@ export function VocabularyView() {
         </div>
       )}
 
-      {/* Search + segmented pills (zero native selects) */}
+      {/* Search + segmented pills */}
       {entries.length > 0 && (
         <div className="mt-7 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center">
+            <div className="relative w-full md:flex-1">
               <Search
                 className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2"
                 style={{ color: 'var(--muted)' }}
@@ -271,7 +270,8 @@ export function VocabularyView() {
                   setSearch(e.target.value);
                   resetDeck();
                 }}
-                placeholder="Search words, translations, or excerpts…"
+                placeholder="Search words or excerpts…"
+                aria-label="Search vocabulary"
                 className="w-full rounded-full border py-2.5 pl-11 pr-4 text-sm outline-none transition-colors focus:border-[var(--accent)]"
                 style={{
                   borderColor: 'var(--border)',
@@ -313,7 +313,7 @@ export function VocabularyView() {
           </div>
 
           {books.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -355,11 +355,11 @@ export function VocabularyView() {
       )}
 
       {loading ? (
-        <div className="mt-10 grid gap-5 sm:grid-cols-2">
+        <div className="mt-8 w-full grid gap-5 sm:grid-cols-2">
           {[0, 1, 2, 3].map((n) => (
             <div
               key={n}
-              className="h-44 animate-pulse rounded-3xl border"
+              className="h-44 w-full animate-pulse rounded-3xl border"
               style={{
                 borderColor: 'var(--border)',
                 backgroundColor: 'var(--surface)',
@@ -368,7 +368,7 @@ export function VocabularyView() {
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="editorial-card mt-12 rounded-3xl px-6 py-20 text-center">
+        <div className="editorial-card mt-10 rounded-3xl px-6 py-16 text-center">
           <p className="font-editorial text-3xl font-medium">
             {entries.length === 0 ? 'Your notebook is waiting' : 'No matching entries'}
           </p>
@@ -400,8 +400,19 @@ export function VocabularyView() {
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h2 className="font-editorial text-[26px] font-medium leading-tight tracking-[-0.015em]">
+                  {entry.is_phrase && (
+                    <span
+                      className="mb-1.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      Expression
+                    </span>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="font-editorial text-[24px] font-medium leading-tight tracking-[-0.015em]">
                       {entry.term}
                     </h2>
                     <button
@@ -419,7 +430,7 @@ export function VocabularyView() {
                     </button>
                   </div>
                   {(entry.phonetic || entry.part_of_speech) && (
-                    <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       {entry.phonetic && (
                         <span
                           className="rounded-md px-1.5 py-0.5 font-mono text-[11px]"
@@ -433,7 +444,7 @@ export function VocabularyView() {
                       )}
                       {entry.part_of_speech && (
                         <span
-                          className="font-editorial text-xs italic"
+                          className="text-xs font-medium"
                           style={{ color: 'var(--muted)' }}
                         >
                           {entry.part_of_speech}
@@ -447,7 +458,7 @@ export function VocabularyView() {
                   type="button"
                   onClick={() => void deleteEntry(entry.id)}
                   aria-label={`Delete ${entry.term}`}
-                  className="rounded-full p-1.5 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-55 focus:opacity-100 cursor-pointer"
+                  className="rounded-full p-1.5 opacity-45 transition-opacity hover:opacity-100 cursor-pointer"
                   style={{ color: 'var(--muted)' }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -455,7 +466,7 @@ export function VocabularyView() {
               </div>
 
               <p
-                className="mt-4 text-lg font-medium leading-snug"
+                className="mt-4 text-lg font-medium not-italic leading-snug"
                 style={{ color: 'var(--accent)' }}
               >
                 {entry.translation_pt}
@@ -463,7 +474,7 @@ export function VocabularyView() {
 
               {entry.definition_en && (
                 <p
-                  className="mt-1.5 font-editorial text-[15px] leading-relaxed"
+                  className="mt-1.5 text-[14px] not-italic leading-relaxed"
                   style={{ color: 'var(--ink-soft)' }}
                 >
                   {entry.definition_en}
@@ -472,7 +483,7 @@ export function VocabularyView() {
 
               {entry.context_sentence && (
                 <blockquote
-                  className="mt-4 border-l-2 pl-3.5 font-editorial text-[14px] italic leading-relaxed"
+                  className="mt-4 border-l-2 pl-3.5 text-[13.5px] not-italic leading-relaxed"
                   style={{ borderColor: 'var(--accent)', color: 'var(--muted)' }}
                 >
                   “{highlightTerm(entry.context_sentence, entry.term)}”
@@ -498,7 +509,6 @@ export function VocabularyView() {
                   </span>
                 )}
 
-                {/* Tactile 3-stage mastery pill switcher */}
                 <div
                   className="inline-flex rounded-full border p-0.5"
                   style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg)' }}
@@ -535,8 +545,7 @@ export function VocabularyView() {
           ))}
         </div>
       ) : activeCard ? (
-        /* Tactile Flashcard Review Studio with paper-stack depth */
-        <div className="mx-auto mt-12 max-w-xl">
+        <div className="mx-auto mt-10 max-w-xl">
           <div
             className="mb-4 flex items-center justify-between text-xs tabular-nums"
             style={{ color: 'var(--muted)' }}
@@ -544,13 +553,10 @@ export function VocabularyView() {
             <span className="uppercase tracking-[0.18em]">
               Card {safeCardIndex + 1} of {filtered.length}
             </span>
-            <span className="font-editorial italic text-sm">
-              {MASTERY_LABELS[activeCard.mastery]}
-            </span>
+            <span className="font-medium">{MASTERY_LABELS[activeCard.mastery]}</span>
           </div>
 
           <div className="relative pb-4">
-            {/* Layered paper stack behind active card */}
             {filtered.length > 2 && (
               <div
                 className="pointer-events-none absolute inset-x-6 bottom-0 top-4 rounded-3xl border opacity-55"
@@ -572,7 +578,7 @@ export function VocabularyView() {
 
             <div
               onClick={() => setRevealed((r) => !r)}
-              className="relative flex min-h-[340px] flex-col items-center justify-center rounded-3xl border p-8 text-center transition-all duration-200 cursor-pointer sm:p-10"
+              className="relative flex min-h-[320px] flex-col items-center justify-center rounded-3xl border p-8 text-center transition-all duration-200 cursor-pointer sm:p-10"
               style={{
                 borderColor: 'var(--border-strong)',
                 backgroundColor: 'var(--surface)',
@@ -589,7 +595,7 @@ export function VocabularyView() {
                     e.stopPropagation();
                     speakEnglish(activeCard.term);
                   }}
-                  aria-label="Pronounce"
+                  aria-label={`Pronounce ${activeCard.term}`}
                   className="flex h-10 w-10 items-center justify-center rounded-full border cursor-pointer hover:opacity-80"
                   style={{
                     borderColor: 'var(--border-strong)',
@@ -617,12 +623,15 @@ export function VocabularyView() {
                   className="animate-fade-up mt-7 w-full border-t pt-7"
                   style={{ borderColor: 'var(--border)' }}
                 >
-                  <p className="text-2xl font-medium" style={{ color: 'var(--accent)' }}>
+                  <p
+                    className="text-2xl font-medium not-italic"
+                    style={{ color: 'var(--accent)' }}
+                  >
                     {activeCard.translation_pt}
                   </p>
                   {activeCard.definition_en && (
                     <p
-                      className="mt-2 font-editorial text-base leading-relaxed"
+                      className="mt-2 text-[15px] not-italic leading-relaxed"
                       style={{ color: 'var(--ink-soft)' }}
                     >
                       {activeCard.definition_en}
@@ -630,7 +639,7 @@ export function VocabularyView() {
                   )}
                   {activeCard.context_sentence && (
                     <p
-                      className="mt-5 font-editorial text-sm italic leading-relaxed"
+                      className="mt-5 text-sm not-italic leading-relaxed"
                       style={{ color: 'var(--muted)' }}
                     >
                       “{highlightTerm(activeCard.context_sentence, activeCard.term)}”
@@ -682,6 +691,7 @@ export function VocabularyView() {
                 setRevealed(false);
                 setCardIndex((i) => (i - 1 + filtered.length) % filtered.length);
               }}
+              aria-label="Previous flashcard"
               className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium cursor-pointer hover:opacity-80"
               style={{
                 borderColor: 'var(--border-strong)',
@@ -692,7 +702,7 @@ export function VocabularyView() {
               Prev
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+            <div className="hidden items-center gap-2 text-[11px] sm:flex" style={{ color: 'var(--muted)' }}>
               <span className="keycap">Space</span>
               <span>flip</span>
               <span className="ml-2 keycap">←</span>
@@ -706,6 +716,7 @@ export function VocabularyView() {
                 setRevealed(false);
                 setCardIndex((i) => (i + 1) % filtered.length);
               }}
+              aria-label="Next flashcard"
               className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[13px] font-medium cursor-pointer hover:opacity-80"
               style={{
                 borderColor: 'var(--border-strong)',

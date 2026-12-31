@@ -5,7 +5,7 @@ import { VocabularyView } from '@/components/VocabularyView';
 
 export default function VocabularyPage() {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-[100svh] flex-col">
       <AppHeader />
       <LoginGate>
         <VocabularyView />

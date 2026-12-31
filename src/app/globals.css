@@ -2,6 +2,7 @@
 
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #F6F3EC;
   --surface: #FCFBF8;
   --surface-subtle: #EDE8DE;
@@ -22,6 +23,7 @@
 }
 
 [data-theme="sepia"] {
+  color-scheme: light;
   --bg: #EFE6D2;
   --surface: #F7F0E0;
   --surface-subtle: #E5D8BE;
@@ -42,6 +44,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #121211;
   --surface: #1A1917;
   --surface-subtle: #24221F;
@@ -360,6 +363,28 @@ body {
   border-bottom: 1px solid var(--border);
   padding: 0.6em 0.8em;
   text-align: left;
+}
+
+/* Saved vocabulary discreet reinforcement inside reader prose */
+.saved-vocab-mark {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  border-radius: 2px;
+  transition: background-color 150ms ease, text-decoration-color 150ms ease;
+}
+
+.saved-vocab-mark:hover {
+  background-color: var(--accent-soft);
+  text-decoration-color: var(--accent);
+}
+
+/* Vertical spine text for illustrated bookshelf */
+.book-spine-text {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
 }
 
 /* Clean scrollbars */

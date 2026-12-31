@@ -31,7 +31,6 @@ function extractSentenceAround(blockText: string, needle: string): string {
   const idx = lowerBlock.indexOf(lowerNeedle);
   if (idx === -1) return cleanBlock.slice(0, 260).trim();
 
-  // Walk backward to sentence boundary
   let start = idx;
   while (start > 0 && idx - start < 140) {
     const ch = cleanBlock[start - 1];
@@ -41,7 +40,6 @@ function extractSentenceAround(blockText: string, needle: string): string {
     start--;
   }
 
-  // Walk forward to sentence boundary
   let end = idx + needle.length;
   while (end < cleanBlock.length && end - idx < 220) {
     const ch = cleanBlock[end];
@@ -86,19 +84,23 @@ export function extractLookupFromMouseUp(
   event: MouseEvent,
   container: HTMLElement
 ): SelectedLookup | null {
-  // Ignore clicks on links or images
   const target = event.target as HTMLElement | null;
   if (target?.closest('a, img, svg, button')) return null;
 
-  // 1. Check active text selection first (phrase or explicitly highlighted word)
+  // 1. Check active text selection first (words or multi-word phrases/expressions)
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
-    const rawText = selection.toString();
-    const text = cleanTerm(rawText);
-    if (text && text.length <= 160 && HAS_LETTER_RE.test(text)) {
-      const range = selection.getRangeAt(0);
-      if (container.contains(range.commonAncestorContainer)) {
-        const rect = range.getBoundingClientRect();
+    const range = selection.getRangeAt(0);
+    const inside =
+      container.contains(range.startContainer) &&
+      container.contains(range.endContainer);
+
+    if (inside) {
+      const text = cleanTerm(selection.toString());
+      if (text && text.length <= 200 && HAS_LETTER_RE.test(text)) {
+        const rects = range.getClientRects();
+        const rect =
+          rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
         const block = getClosestBlock(range.startContainer, container);
         const contextSentence = extractSentenceAround(block?.textContent ?? text, text);
         return {
@@ -108,8 +110,8 @@ export function extractLookupFromMouseUp(
           contextSentence,
         };
       }
+      return null;
     }
-    return null;
   }
 
   // 2. Single-click word extraction via caret range
@@ -124,7 +126,6 @@ export function extractLookupFromMouseUp(
   if (offset >= content.length) offset = content.length - 1;
   if (offset < 0) return null;
 
-  // If clicking directly on whitespace next to a word, bail out gently
   if (!WORD_CHAR_RE.test(content[offset])) {
     if (offset > 0 && WORD_CHAR_RE.test(content[offset - 1])) {
       offset -= 1;
@@ -142,7 +143,6 @@ export function extractLookupFromMouseUp(
     end++;
   }
 
-  // Trim leading/trailing punctuation/apostrophes
   while (start < end && /['’-]/.test(content[start])) start++;
   while (end > start && /['’-]/.test(content[end - 1])) end--;
 
@@ -154,7 +154,6 @@ export function extractLookupFromMouseUp(
   wordRange.setEnd(textNode, end);
   const rect = wordRange.getBoundingClientRect();
 
-  // Only treat as hit if pointer is actually near the word bounding box
   if (
     event.clientX < rect.left - 8 ||
     event.clientX > rect.right + 8 ||

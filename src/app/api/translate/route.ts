@@ -117,7 +117,7 @@ async function translateWithGoogle(text: string): Promise<string | null> {
 
   const res = await fetch(url, {
     headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; FolioReader/1.0)',
+      'User-Agent': 'Mozilla/5.0 (compatible; IndexReader/1.0)',
       Accept: 'application/json',
     },
     signal: AbortSignal.timeout(7000),
@@ -158,7 +158,7 @@ async function lookupDictionaryApi(word: string): Promise<EnglishLookupResult | 
       `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`,
       {
         headers: {
-          'User-Agent': 'FolioReader/1.0 (https://books-reader-nu.vercel.app)',
+          'User-Agent': 'IndexReader/1.0 (https://books-reader-nu.vercel.app)',
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(5000),
@@ -209,7 +209,7 @@ async function lookupWiktionary(word: string): Promise<EnglishLookupResult | nul
       `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`,
       {
         headers: {
-          'User-Agent': 'FolioReader/1.0 (https://books-reader-nu.vercel.app)',
+          'User-Agent': 'IndexReader/1.0 (https://books-reader-nu.vercel.app)',
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(5000),
