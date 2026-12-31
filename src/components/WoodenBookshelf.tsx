@@ -21,73 +21,86 @@ function hashTitle(title: string): number {
 }
 
 export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hoveredBook, setHoveredBook] = useState<BookRecord | null>(null);
 
   if (books.length === 0) return null;
 
+  const hoveredPct = hoveredBook
+    ? Math.round(Math.max(0, Math.min(1, hoveredBook.overall_progress)) * 100)
+    : 0;
+
   return (
     <section className="mt-9" aria-label="Wooden bookshelf">
-      <div className="mb-3 flex items-baseline justify-between">
+      <div className="mb-3 flex min-h-[28px] items-center justify-between gap-3">
         <p
           className="text-[11px] font-semibold uppercase tracking-[0.2em]"
           style={{ color: 'var(--muted)' }}
         >
           Bookshelf
         </p>
-        <p className="font-editorial text-xs italic" style={{ color: 'var(--muted)' }}>
-          Hover to inspect · Click to read
-        </p>
+
+        {hoveredBook ? (
+          <div
+            className="animate-fade-up inline-flex max-w-[70%] items-center gap-2 rounded-full border px-3 py-1 text-xs"
+            style={{
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <span className="truncate font-editorial font-medium">
+              {hoveredBook.title}
+            </span>
+            <span className="hidden truncate sm:inline" style={{ color: 'var(--muted)' }}>
+              {hoveredBook.author}
+            </span>
+            <span
+              className="shrink-0 font-semibold tabular-nums"
+              style={{ color: 'var(--accent)' }}
+            >
+              {hoveredPct}%
+            </span>
+          </div>
+        ) : (
+          <p className="font-editorial text-xs italic" style={{ color: 'var(--muted)' }}>
+            Hover to inspect · Click to read
+          </p>
+        )}
       </div>
 
       {/* Wooden bookcase container */}
       <div
-        className="relative overflow-hidden rounded-2xl border px-4 pt-12 pb-0 sm:px-7"
+        className="relative rounded-2xl border px-4 pt-8 pb-0 sm:px-7"
         style={{
           borderColor: 'color-mix(in srgb, #5A3B24 38%, var(--border))',
           background:
-            'linear-gradient(180deg, rgba(60, 41, 27, 0.22) 0%, rgba(44, 29, 18, 0.34) 72%, rgba(30, 19, 11, 0.45) 100%), var(--surface-subtle)',
+            'linear-gradient(180deg, rgba(60, 41, 27, 0.2) 0%, rgba(44, 29, 18, 0.34) 72%, rgba(30, 19, 11, 0.45) 100%), var(--surface-subtle)',
           boxShadow: 'inset 0 12px 26px -14px rgba(0, 0, 0, 0.35), var(--shadow-card)',
         }}
       >
         {/* Row of upright books */}
-        <div className="flex items-end gap-3 overflow-x-auto no-scrollbar pb-0 pt-2 sm:gap-4">
+        <div className="flex items-end gap-3 overflow-x-auto no-scrollbar pb-0 pt-3 sm:gap-4">
           {books.map((book) => {
             const hash = hashTitle(book.title);
             const palette = SPINE_PALETTES[hash % SPINE_PALETTES.length];
             const heightClass =
               hash % 3 === 0 ? 'h-40 sm:h-44' : hash % 3 === 1 ? 'h-36 sm:h-40' : 'h-44 sm:h-48';
-            const isHovered = hoveredId === book.id;
+            const isHovered = hoveredBook?.id === book.id;
             const pct = Math.round(Math.max(0, Math.min(1, book.overall_progress)) * 100);
 
             return (
               <div
                 key={book.id}
                 className="relative shrink-0"
-                onMouseEnter={() => setHoveredId(book.id)}
-                onMouseLeave={() => setHoveredId((prev) => (prev === book.id ? null : prev))}
+                onMouseEnter={() => setHoveredBook(book)}
+                onMouseLeave={() =>
+                  setHoveredBook((prev) => (prev?.id === book.id ? null : prev))
+                }
               >
-                {/* Floating tooltip on hover */}
-                <div
-                  className={`pointer-events-none absolute -top-11 left-1/2 z-20 w-44 -translate-x-1/2 rounded-xl border px-3 py-2 text-center transition-all duration-150 ${
-                    isHovered ? 'opacity-100 -translate-y-1' : 'opacity-0 translate-y-1'
-                  }`}
-                  style={{
-                    borderColor: 'var(--border-strong)',
-                    backgroundColor: 'var(--surface)',
-                    boxShadow: 'var(--shadow-lg)',
-                  }}
-                >
-                  <p className="truncate font-editorial text-xs font-medium leading-tight">
-                    {book.title}
-                  </p>
-                  <p className="mt-0.5 truncate text-[10px]" style={{ color: 'var(--muted)' }}>
-                    {book.author} · {pct}%
-                  </p>
-                </div>
-
                 <Link
                   href={`/read/${book.id}`}
                   aria-label={`Open ${book.title}`}
+                  title={`${book.title} — ${book.author} (${pct}%)`}
                   className={`book-cover-frame block w-24 sm:w-28 ${heightClass} rounded-b-[2px] rounded-t-[6px] transition-all duration-200 ${
                     isHovered ? '-translate-y-2.5 ring-2 ring-[var(--accent)]' : ''
                   }`}
@@ -126,7 +139,6 @@ export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
                     </div>
                   )}
 
-                  {/* Tiny progress ribbon at base of cover */}
                   {pct > 0 && (
                     <div
                       className="absolute bottom-0 left-0 right-0 h-[3px]"
@@ -145,7 +157,7 @@ export function WoodenBookshelf({ books }: { books: BookRecord[] }) {
         </div>
 
         {/* Wooden plank surface + beveled front edge */}
-        <div className="relative -mx-4 sm:-mx-7">
+        <div className="relative -mx-4 overflow-hidden rounded-b-2xl sm:-mx-7">
           <div
             className="h-3.5 w-full"
             style={{

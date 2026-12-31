@@ -281,7 +281,7 @@ export function VocabularyView() {
               />
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="flex flex-wrap items-center gap-1.5">
               {([
                 { id: 'all', label: 'All', count: counts.total },
                 { id: 'learning', label: 'Learning', count: counts.learning },
