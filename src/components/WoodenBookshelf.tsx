@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { normalizeBookLanguage } from '@/lib/srs';
 import type { BookRecord } from '@/types/reader';
 
 // Discreet, sober monochrome-neutral spine palettes for resting books
@@ -76,6 +77,15 @@ export function WoodenBookshelf({
             </span>
             <span className="hidden truncate sm:inline" style={{ color: 'var(--muted)' }}>
               · {hoveredBook.author}
+            </span>
+            <span
+              className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold tracking-[0.08em]"
+              style={{
+                backgroundColor: 'var(--surface-subtle)',
+                color: 'var(--ink-soft)',
+              }}
+            >
+              {normalizeBookLanguage(hoveredBook.language).toUpperCase()}
             </span>
             <span
               className="shrink-0 font-semibold tabular-nums"

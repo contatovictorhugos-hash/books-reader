@@ -5,12 +5,13 @@ import { Volume2, Bookmark, BookmarkCheck, X, Loader2 } from 'lucide-react';
 import { speakEnglish, type SelectedLookup } from '@/lib/selection';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
-import type { TranslationResult } from '@/types/reader';
+import type { BookLanguage, TranslationResult } from '@/types/reader';
 
 interface LookupPopoverProps {
   lookup: SelectedLookup;
   bookId: string;
   bookTitle: string;
+  bookLanguage: BookLanguage;
   chapterIndex: number;
   chapterTitle: string;
   onClose: () => void;
@@ -22,6 +23,7 @@ export function LookupPopover({
   lookup,
   bookId,
   bookTitle,
+  bookLanguage,
   chapterIndex,
   chapterTitle,
   onClose,
@@ -37,6 +39,10 @@ export function LookupPopover({
   const [speaking, setSpeaking] = useState(false);
   const [fetchedFor, setFetchedFor] = useState<string | null>(null);
 
+  const isReverse = bookLanguage === 'pt';
+  const targetLang: BookLanguage = isReverse ? 'en' : 'pt';
+  const requestKey = `${bookLanguage}:${lookup.text}`;
+
   useEffect(() => {
     let active = true;
 
@@ -45,7 +51,11 @@ export function LookupPopover({
         const res = await fetch('/api/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: lookup.text }),
+          body: JSON.stringify({
+            text: lookup.text,
+            sourceLang: bookLanguage,
+            targetLang,
+          }),
         });
 
         const data = (await res.json()) as TranslationResult & { error?: string };
@@ -65,7 +75,7 @@ export function LookupPopover({
       } finally {
         if (active) {
           setLoading(false);
-          setFetchedFor(lookup.text);
+          setFetchedFor(requestKey);
         }
       }
     };
@@ -74,11 +84,14 @@ export function LookupPopover({
     return () => {
       active = false;
     };
-  }, [lookup.text]);
+  }, [lookup.text, bookLanguage, targetLang, requestKey]);
+
+  const englishToSpeak = isReverse ? result?.translatedText ?? '' : lookup.text;
 
   const handlePronounce = () => {
+    if (!englishToSpeak) return;
     setSpeaking(true);
-    speakEnglish(lookup.text);
+    speakEnglish(englishToSpeak);
     setTimeout(() => setSpeaking(false), 900);
   };
 
@@ -87,6 +100,9 @@ export function LookupPopover({
     setSaving(true);
     try {
       const supabase = getSupabaseClient();
+      const translatedText = result.translatedText ?? result.translationPt;
+      const direction = isReverse ? 'pt-en' : 'en-pt';
+
       const { data: existing } = await supabase
         .from('vocab_entries')
         .select('id')
@@ -100,7 +116,8 @@ export function LookupPopover({
           .from('vocab_entries')
           .update({
             term: result.term,
-            translation_pt: result.translationPt,
+            direction,
+            translation_pt: translatedText,
             definition_en: result.definitionEn,
             phonetic: result.phonetic,
             part_of_speech: result.partOfSpeech,
@@ -121,12 +138,15 @@ export function LookupPopover({
           term: result.term,
           normalized_term: result.normalizedTerm,
           is_phrase: result.isPhrase,
-          translation_pt: result.translationPt,
+          direction,
+          translation_pt: translatedText,
           definition_en: result.definitionEn,
           phonetic: result.phonetic,
           part_of_speech: result.partOfSpeech,
           context_sentence: lookup.contextSentence,
           mastery: 'learning',
+          interval_days: 0,
+          next_review_at: new Date().toISOString(),
         });
         if (insertErr) throw insertErr;
       }
@@ -140,7 +160,7 @@ export function LookupPopover({
     }
   };
 
-  const isLoading = loading || fetchedFor !== lookup.text;
+  const isLoading = loading || fetchedFor !== requestKey;
 
   const popoverWidth = 370;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
@@ -155,6 +175,12 @@ export function LookupPopover({
   const desktopTop = placeAbove
     ? Math.max(16, lookup.rect.top - 12)
     : Math.min(vh - 20, lookup.rect.bottom + 12);
+
+  const showDefinitionSection = result
+    ? isReverse
+      ? !/\s/.test((result.translatedText ?? '').trim())
+      : !result.isPhrase
+    : false;
 
   return (
     <>
@@ -191,17 +217,28 @@ export function LookupPopover({
 
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            {lookup.isPhrase && (
+            <div className="mb-1.5 flex items-center gap-1.5">
               <span
-                className="mb-1.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em]"
+                className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
                 style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent)',
+                  backgroundColor: 'var(--surface-subtle)',
+                  color: 'var(--ink-soft)',
                 }}
               >
-                Expression
+                {isReverse ? 'PT → EN' : 'EN → PT'}
               </span>
-            )}
+              {lookup.isPhrase && (
+                <span
+                  className="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  Expression
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h3 className="font-editorial text-[22px] font-medium leading-tight tracking-[-0.015em] break-words">
                 {lookup.text}
@@ -209,9 +246,20 @@ export function LookupPopover({
               <button
                 type="button"
                 onClick={handlePronounce}
-                aria-label={`Pronounce ${lookup.text} in English`}
-                title="Pronounce (English)"
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all cursor-pointer ${
+                disabled={!englishToSpeak}
+                aria-label={
+                  isReverse
+                    ? englishToSpeak
+                      ? `Pronounce English translation ${englishToSpeak}`
+                      : 'Loading English pronunciation'
+                    : `Pronounce ${lookup.text} in English`
+                }
+                title={
+                  isReverse
+                    ? 'Pronounce English translation'
+                    : 'Pronounce (English)'
+                }
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all cursor-pointer disabled:opacity-40 ${
                   speaking ? 'scale-105' : 'hover:opacity-80'
                 }`}
                 style={{
@@ -287,17 +335,17 @@ export function LookupPopover({
                   className="text-[10px] font-semibold uppercase tracking-[0.18em]"
                   style={{ color: 'var(--muted)' }}
                 >
-                  Português
+                  {isReverse ? 'English' : 'Português'}
                 </p>
                 <p
                   className="mt-1 text-[18px] font-medium not-italic leading-snug tracking-[-0.01em]"
                   style={{ color: 'var(--accent)' }}
                 >
-                  {result.translationPt}
+                  {result.translatedText ?? result.translationPt}
                 </p>
               </div>
 
-              {!result.isPhrase && (
+              {showDefinitionSection && (
                 <div
                   className="border-t pt-3"
                   style={{ borderColor: 'var(--border)' }}
@@ -306,7 +354,7 @@ export function LookupPopover({
                     className="text-[10px] font-semibold uppercase tracking-[0.18em]"
                     style={{ color: 'var(--muted)' }}
                   >
-                    Definition
+                    English Definition
                   </p>
                   {result.definitionEn ? (
                     <p

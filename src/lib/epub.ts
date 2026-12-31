@@ -1,6 +1,47 @@
 import JSZip from 'jszip';
 import DOMPurify from 'dompurify';
-import type { LoadedChapter, ParsedEpub, TocItem } from '@/types/reader';
+import type { BookLanguage, LoadedChapter, ParsedEpub, TocItem } from '@/types/reader';
+
+const PT_STOPWORDS = new Set([
+  'de', 'que', 'nao', 'não', 'para', 'com', 'uma', 'por', 'mais', 'como',
+  'mas', 'foi', 'sao', 'são', 'das', 'dos', 'pelo', 'pela', 'tambem', 'também',
+  'sobre', 'entre', 'muito', 'sem', 'quando', 'isso', 'esta', 'está', 'voce',
+  'você', 'entao', 'então', 'porque', 'ainda', 'depois', 'fazer', 'seu', 'sua',
+]);
+
+const EN_STOPWORDS = new Set([
+  'the', 'and', 'that', 'have', 'for', 'not', 'with', 'you', 'this', 'but',
+  'his', 'from', 'they', 'say', 'her', 'she', 'will', 'one', 'all', 'would',
+  'there', 'their', 'what', 'out', 'about', 'who', 'get', 'which', 'when', 'into',
+]);
+
+export function detectBookLanguage(
+  opfLanguage: string | null | undefined,
+  sampleText: string
+): BookLanguage {
+  const normalized = (opfLanguage ?? '').trim().toLowerCase();
+  if (normalized.startsWith('pt')) return 'pt';
+  if (normalized.startsWith('en')) return 'en';
+
+  // Heuristic over the first ~500 words (stopwords + PT diacritics)
+  const words = sampleText
+    .toLowerCase()
+    .replace(/[^a-zà-öø-ÿ\s]/gi, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 500);
+
+  let ptScore = 0;
+  let enScore = 0;
+  for (const word of words) {
+    if (PT_STOPWORDS.has(word)) ptScore += 2;
+    if (EN_STOPWORDS.has(word)) enScore += 2;
+    if (/[ãõç]/.test(word)) ptScore += 3;
+    else if (/[áéíóúâêôà]/.test(word)) ptScore += 1;
+  }
+
+  return ptScore > enScore ? 'pt' : 'en';
+}
 
 interface ManifestItem {
   id: string;
@@ -114,7 +155,7 @@ interface ParsedPackage {
   opfDir: string;
   title: string;
   author: string;
-  language: string;
+  language: BookLanguage;
   description: string | null;
   manifest: Map<string, ManifestItem>;
   spine: ManifestItem[];
@@ -154,7 +195,7 @@ async function parseEpubPackage(input: File | ArrayBuffer): Promise<ParsedPackag
   const metadataEl = elementsByLocalName(opfDoc, 'metadata')[0] ?? opfDoc;
   const title = firstTextByLocalName(metadataEl, 'title') ?? 'Untitled Book';
   const author = firstTextByLocalName(metadataEl, 'creator') ?? 'Unknown Author';
-  const language = (firstTextByLocalName(metadataEl, 'language') ?? 'en').slice(0, 10);
+  const rawLanguage = firstTextByLocalName(metadataEl, 'language');
   const rawDescription = firstTextByLocalName(metadataEl, 'description');
   const description = rawDescription
     ? rawDescription.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600)
@@ -372,6 +413,26 @@ async function parseEpubPackage(input: File | ArrayBuffer): Promise<ParsedPackag
       level: 0,
     }));
   }
+
+  // Detect book language from <dc:language> with ~500-word content heuristic fallback
+  let sampleText = '';
+  const langLower = (rawLanguage ?? '').trim().toLowerCase();
+  if (!langLower.startsWith('pt') && !langLower.startsWith('en')) {
+    for (const item of spine.slice(0, 3)) {
+      const f = getZipFile(zip, item.href);
+      if (!f) continue;
+      const html = await f.async('text');
+      const stripped = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      sampleText += ` ${stripped}`;
+      if (sampleText.split(/\s+/).length >= 500) break;
+    }
+  }
+  const language = detectBookLanguage(rawLanguage, sampleText);
 
   return {
     zip,

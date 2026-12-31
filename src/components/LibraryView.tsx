@@ -7,6 +7,7 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { useUserSession } from '@/lib/user-session';
 import { EpubUploader } from '@/components/EpubUploader';
 import { WoodenBookshelf } from '@/components/WoodenBookshelf';
+import { normalizeBookLanguage } from '@/lib/srs';
 import type { BookRecord } from '@/types/reader';
 
 const COVER_PALETTES = [
@@ -35,6 +36,7 @@ function formatFileSize(bytes: number): string {
 }
 
 function BookCover({ book }: { book: BookRecord }) {
+  const langLabel = normalizeBookLanguage(book.language).toUpperCase();
   if (book.cover_url) {
     return (
       <div className="book-cover-frame aspect-[2/3] w-full">
@@ -44,6 +46,15 @@ function BookCover({ book }: { book: BookRecord }) {
           alt={book.title}
           className="h-full w-full object-cover"
         />
+        <span
+          className="absolute right-2 top-2 z-10 rounded-full px-2 py-0.5 text-[9px] font-semibold tracking-[0.1em] backdrop-blur-sm"
+          style={{
+            backgroundColor: 'rgba(25, 23, 20, 0.72)',
+            color: '#FCFBF8',
+          }}
+        >
+          {langLabel}
+        </span>
       </div>
     );
   }
@@ -54,6 +65,15 @@ function BookCover({ book }: { book: BookRecord }) {
       className="book-cover-frame aspect-[2/3] w-full flex flex-col justify-between"
       style={{ backgroundColor: palette.bg }}
     >
+      <span
+        className="absolute right-2 top-2 z-10 rounded-full px-2 py-0.5 text-[9px] font-semibold tracking-[0.1em] backdrop-blur-sm"
+        style={{
+          backgroundColor: 'rgba(25, 23, 20, 0.65)',
+          color: '#FCFBF8',
+        }}
+      >
+        {langLabel}
+      </span>
       <div className="px-3.5 pt-4">
         <div
           className="h-[1px] w-full opacity-35"

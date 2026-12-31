@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase';
-import type { TranslationResult } from '@/types/reader';
+import type { BookLanguage, TranslationResult, VocabDirection } from '@/types/reader';
 
 export const runtime = 'nodejs';
 
@@ -110,10 +110,14 @@ function buildStemCandidates(rawWord: string): string[] {
   return Array.from(set);
 }
 
-async function translateWithGoogle(text: string): Promise<string | null> {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=pt-BR&dt=t&q=${encodeURIComponent(
-    text
-  )}`;
+async function translateWithGoogle(
+  text: string,
+  sl: string,
+  tl: string
+): Promise<string | null> {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+    sl
+  )}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
 
   const res = await fetch(url, {
     headers: {
@@ -135,10 +139,13 @@ async function translateWithGoogle(text: string): Promise<string | null> {
   return translated || null;
 }
 
-async function translateWithMyMemory(text: string): Promise<string | null> {
+async function translateWithMyMemory(
+  text: string,
+  pair: string
+): Promise<string | null> {
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
     text
-  )}&langpair=en|pt-BR`;
+  )}&langpair=${encodeURIComponent(pair)}`;
 
   const res = await fetch(url, {
     headers: { Accept: 'application/json' },
@@ -253,13 +260,11 @@ async function fetchEnglishDefinition(rawWord: string): Promise<EnglishLookupRes
   const candidates = buildStemCandidates(rawWord);
   if (candidates.length === 0) return EMPTY_DICT;
 
-  // 1. Try dictionaryapi.dev across exact form and common English stems
   for (const candidate of candidates) {
     const hit = await lookupDictionaryApi(candidate);
     if (hit) return hit;
   }
 
-  // 2. Fallback to Wiktionary REST API for broader coverage & reliability
   for (const candidate of candidates) {
     const hit = await lookupWiktionary(candidate);
     if (hit) return hit;
@@ -270,7 +275,11 @@ async function fetchEnglishDefinition(rawWord: string): Promise<EnglishLookupRes
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as { text?: unknown };
+    const body = (await req.json()) as {
+      text?: unknown;
+      sourceLang?: unknown;
+      targetLang?: unknown;
+    };
     const rawText = typeof body.text === 'string' ? body.text : '';
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
 
@@ -281,13 +290,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const sourceLang: BookLanguage =
+      body.sourceLang === 'pt' ? 'pt' : 'en';
+    const targetLang: BookLanguage =
+      body.targetLang === 'en'
+        ? 'en'
+        : sourceLang === 'pt'
+        ? 'en'
+        : 'pt';
+
+    const direction: VocabDirection = sourceLang === 'pt' ? 'pt-en' : 'en-pt';
+    const googleSl = sourceLang === 'pt' ? 'pt' : 'en';
+    const googleTl = targetLang === 'en' ? 'en' : 'pt-BR';
+    const myMemoryPair = sourceLang === 'pt' ? 'pt-BR|en' : 'en|pt-BR';
+
     const normalizedTerm = cleaned.toLowerCase();
     const isPhrase = /\s/.test(normalizedTerm);
-    const cacheKey = `en:pt-BR:${normalizedTerm}`;
+    const cacheKey = `${googleSl}:${googleTl}:${normalizedTerm}`;
 
     const supabase = getSupabaseClient();
 
-    // 1. Check Supabase cache (with cache healing if a single word lacks definition_en)
+    // 1. Check Supabase cache (with cache healing when English definition is missing)
     try {
       const { data: cached } = await supabase
         .from('translation_cache')
@@ -296,21 +319,32 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (cached) {
+        const translatedText: string = cached.translation_pt;
         let definitionEn: string | null = cached.definition_en ?? null;
         let phonetic: string | null = cached.phonetic ?? null;
         let partOfSpeech: string | null = cached.part_of_speech ?? null;
         let examples: string[] = Array.isArray(cached.examples) ? cached.examples : [];
         let provider: string = cached.provider ?? 'google';
 
-        // Heal cache when English dictionary data was previously missing
-        if (!isPhrase && !definitionEn) {
-          const dict = await fetchEnglishDefinition(cleaned);
+        const dictTarget =
+          direction === 'en-pt'
+            ? !isPhrase
+              ? cleaned
+              : null
+            : !/\s/.test(translatedText.trim())
+            ? translatedText.trim()
+            : null;
+
+        if (dictTarget && !definitionEn) {
+          const dict = await fetchEnglishDefinition(dictTarget);
           if (dict.definitionEn) {
             definitionEn = dict.definitionEn;
             phonetic = phonetic ?? dict.phonetic;
             partOfSpeech = partOfSpeech ?? dict.partOfSpeech;
             examples = examples.length > 0 ? examples : dict.examples;
-            provider = dict.dictProvider ? `${provider.split('+')[0]}+${dict.dictProvider}` : provider;
+            provider = dict.dictProvider
+              ? `${provider.split('+')[0]}+${dict.dictProvider}`
+              : provider;
 
             await supabase
               .from('translation_cache')
@@ -329,7 +363,11 @@ export async function POST(req: NextRequest) {
           term: cleaned,
           normalizedTerm,
           isPhrase: Boolean(cached.is_phrase),
-          translationPt: cached.translation_pt,
+          direction,
+          sourceLang,
+          targetLang,
+          translatedText,
+          translationPt: translatedText,
           definitionEn,
           phonetic,
           partOfSpeech,
@@ -343,16 +381,17 @@ export async function POST(req: NextRequest) {
       console.warn('Translation cache read failed:', err);
     }
 
-    // 2. Fetch translation and (for single words) English definition in parallel
-    const translationPromise = (async () => {
+    // 2. Translate first (for pt-en, we need the EN word before looking up its EN definition)
+    let translationData: { text: string; provider: string } | null = null;
+    const translatePromise = (async () => {
       try {
-        const googleResult = await translateWithGoogle(cleaned);
+        const googleResult = await translateWithGoogle(cleaned, googleSl, googleTl);
         if (googleResult) return { text: googleResult, provider: 'google' };
       } catch {
         // Fallback below
       }
       try {
-        const myMemoryResult = await translateWithMyMemory(cleaned);
+        const myMemoryResult = await translateWithMyMemory(cleaned, myMemoryPair);
         if (myMemoryResult) return { text: myMemoryResult, provider: 'mymemory' };
       } catch {
         // No translation provider succeeded
@@ -360,11 +399,20 @@ export async function POST(req: NextRequest) {
       return null;
     })();
 
-    const dictPromise = isPhrase
-      ? Promise.resolve(EMPTY_DICT)
-      : fetchEnglishDefinition(cleaned);
-
-    const [translationData, dictData] = await Promise.all([translationPromise, dictPromise]);
+    let dictData: EnglishLookupResult = EMPTY_DICT;
+    if (direction === 'en-pt') {
+      const [tr, d] = await Promise.all([
+        translatePromise,
+        isPhrase ? Promise.resolve(EMPTY_DICT) : fetchEnglishDefinition(cleaned),
+      ]);
+      translationData = tr;
+      dictData = d;
+    } else {
+      translationData = await translatePromise;
+      if (translationData && !/\s/.test(translationData.text.trim())) {
+        dictData = await fetchEnglishDefinition(translationData.text.trim());
+      }
+    }
 
     if (!translationData) {
       return NextResponse.json(
@@ -377,7 +425,6 @@ export async function POST(req: NextRequest) {
       ? `${translationData.provider}+${dictData.dictProvider}`
       : translationData.provider;
 
-    // 3. Persist to Supabase cache (best effort)
     try {
       await supabase.from('translation_cache').upsert(
         {
@@ -401,6 +448,10 @@ export async function POST(req: NextRequest) {
       term: cleaned,
       normalizedTerm,
       isPhrase,
+      direction,
+      sourceLang,
+      targetLang,
+      translatedText: translationData.text,
       translationPt: translationData.text,
       definitionEn: dictData.definitionEn,
       phonetic: dictData.phonetic,
