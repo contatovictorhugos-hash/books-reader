@@ -37,7 +37,11 @@ Planned improvements for **Index**, focused first on maintainability, reliabilit
 ### 5. Open Book Mode Page-Turn & Touch Polish
 - [ ] Refine Open Book two-page spread transitions (smoother page flip/crossfade, spine lighting contrast across `Paper`, `Sepia`, and `Night`).
 - [ ] Add horizontal **touch/swipe gestures** on mobile and tablet to turn pages naturally.
-- [ ] Clarify whether `Free classics` remain curated short excerpts or link/import full public-domain works (e.g., Project Gutenberg).
+- [ ] Replace condensed `Free classics` excerpts with full public-domain **Project Gutenberg** integration via the **Gutendex API** (`en` / `pt` search and filtering):
+  - Proxy search and `.epub` downloads through a server-side Vercel route (`/api/catalog`) to avoid CORS and keep strict CSP (`connect-src 'self' https://*.supabase.co`).
+  - Prevent **SSRF** by accepting only a numeric `gutenberg_id` and building URLs server-side against an allowlist (`www.gutenberg.org`).
+  - Store raster covers in the private `covers` bucket (or use the typographic fallback) to stay compatible with `img-src`.
+  - Reuse the existing safe EPUB import pipeline (`parseEpubMetadata`, zip-bomb guard, `DOMPurify`) with short search caching and graceful fallback for Gutendex slowness/downtime.
 
 ---
 
